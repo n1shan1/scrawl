@@ -42,16 +42,16 @@ describe("typed numbers", () => {
 
 describe("approval checks", () => {
   const line = { unitPriceCents: 100, quantityHundredths: 100 };
-  const ready = { customerName: "Ann", validUntil: "2026-12-23", lines: [line] };
+  const ready = { customerName: "Ann", validUntil: "2026-12-23", questions: [] as string[], lines: [line] };
   it("passes a complete quote, up to and including its last valid day", () => expect(blockers(ready, "2026-12-23")).toEqual([]));
   it("names every gap", () => {
-    expect(blockers({ customerName: " ", validUntil: "2026-12-22", lines: [{ unitPriceCents: null, quantityHundredths: null }, { ...line, quantityHundredths: null }] }, "2026-12-23"))
-      .toEqual(["Add the customer's name", "1 line needs a price", "2 lines need a quantity", "Choose a valid-until date that hasn't passed"]);
+    expect(blockers({ customerName: " ", validUntil: "2026-12-22", questions: ["How long?"], lines: [{ unitPriceCents: null, quantityHundredths: null }, { ...line, quantityHundredths: null }] }, "2026-12-23"))
+      .toEqual(["Add the customer's name", "1 line needs a price", "2 lines need a quantity", "1 question to answer", "Choose a valid-until date that hasn't passed"]);
     expect(blockers({ ...ready, lines: [] }, "2026-12-23")).toEqual(["Add at least one line"]);
   });
   it("refuses a custom line with no description", () => {
-    const quote = { customerName: "", phone: "", email: "", address: "", service: "", scope: "", assumptions: "", validUntil: "2026-12-23", taxBp: 0 };
-    const custom = { priceItemId: null, description: " ", note: "", unit: "each", quantityHundredths: null };
+    const quote = { customerName: "", phone: "", email: "", address: "", service: "", scope: "", assumptions: "", validUntil: "2026-12-23", taxBp: 0, notes: "", questions: [] };
+    const custom = { priceItemId: null, description: " ", note: "", unit: "each", quantityHundredths: null, source: "", reason: "" };
     expect(quoteInput.safeParse({ ...quote, lines: [custom] }).success).toBe(false);
     expect(quoteInput.safeParse({ ...quote, lines: [{ ...custom, description: "Skylight kit" }] }).success).toBe(true);
   });

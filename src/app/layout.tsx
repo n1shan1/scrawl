@@ -14,7 +14,7 @@ const archivo = localFont({
 
 export const metadata: Metadata = {
   title: { default: "Quote assistant", template: "%s | Quote assistant" },
-  description: "Write a roofing quote from your own price list, check what's missing, approve it and download a PDF.",
+  description: "Turn rough notes into a roofing quote priced from your own price list. Check it, approve it and download a PDF.",
 };
 export const viewport: Viewport = { themeColor: "#26343a" };
 

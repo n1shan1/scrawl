@@ -44,7 +44,7 @@ export default async function Quotes({ searchParams }: { searchParams: Promise<{
                 <span className="col-start-1 text-sm md:col-auto">
                   {q.approved
                     ? q.validUntil < today ? <span className="text-muted">Approved, expired {formatDay(q.validUntil)}</span> : `Approved, valid until ${formatDay(q.validUntil)}`
-                    : q.gaps ? <span className="gap-mark">Draft, {q.gaps} {q.gaps === 1 ? "gap" : "gaps"} to fill</span> : `Draft from ${formatMoment(q.createdAt).split(",").slice(0, 2).join(",")}`}
+                    : q.onlyNotes ? <span className="gap-mark">Notes only, ready to draft</span> : q.gaps ? <span className="gap-mark">Draft, {q.gaps} {q.gaps === 1 ? "gap" : "gaps"} to fill</span> : `Draft from ${formatMoment(q.createdAt).split(",").slice(0, 2).join(",")}`}
                 </span>
                 <span className="col-start-2 row-start-1 text-right font-semibold md:col-auto md:row-auto">{formatCents(q.totalCents)}</span>
               </Link>

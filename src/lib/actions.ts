@@ -7,10 +7,14 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import type { Database } from "./database.types";
-import { env } from "./env";
-import { priceItemInput, quoteInput, type PriceItem, type PriceItemInput, type QuoteInput } from "./quote";
+import { BadDraft, checkDraft, draftSchema, type Draft } from "./draft";
+import { env, limit } from "./env";
+import { draftInput, INSTRUCTIONS } from "./instructions";
+import { getProvider, providerName } from "./model";
+import { ModelError } from "./model/types";
+import { MAX_NOTES, priceItemInput, quoteInput, type PriceItem, type PriceItemInput, type QuoteInput } from "./quote";
 import { requireVisitor, session } from "./session";
-import { priceList } from "./store";
+import { getQuote, priceList } from "./store";
 import { clientAddress } from "./visitor";
 
 const MESSAGES: Record<string, string> = {
@@ -30,6 +34,8 @@ function failed(error: { message: string; code?: string }): Failed {
   if (!MESSAGES[error.message]) console.error("Database error", error.code, error.message);
   return { ok: false, error: MESSAGES[error.message] ?? "That didn't save. Check your connection and try again." };
 }
+/** Skips row-level security, so use it only for limits. */
+const admin = () => createClient<Database>(env("SUPABASE_URL"), env("SUPABASE_SECRET_KEY"), { auth: { persistSession: false } });
 const invalid = (error: z.ZodError): Failed => ({ ok: false, error: error.issues[0].message });
 
 export async function startDemo(): Promise<{ error: string }> {
@@ -38,8 +44,7 @@ export async function startDemo(): Promise<{ error: string }> {
   if (!visitor.user) {
     const secret = env("SUPABASE_SECRET_KEY");
     const client = createHash("sha256").update(secret + clientAddress(await headers())).digest("hex");
-    const admin = createClient<Database>(env("SUPABASE_URL"), secret, { auth: { persistSession: false } });
-    const { data: allowed, error } = await admin.rpc("allow_demo_start", { p_client: client, p_limit: Number(process.env.DEMO_START_LIMIT || 10) });
+    const { data: allowed, error } = await admin().rpc("allow_demo_start", { p_client: client, p_limit: limit("DEMO_START_LIMIT", 10) });
     if (error) return { error: "The demo couldn't start. Try again in a minute." };
     if (!allowed) return { error: "You've started several demos in the last hour. Try again later." };
     const { error: signIn } = await db.auth.signInAnonymously();
@@ -72,6 +77,47 @@ export async function saveQuote(id: string, version: number, input: QuoteInput):
   if (error) return failed(error);
   revalidatePath("/quotes", "layout");
   return { ok: true, version: data, items: await priceList() };
+}
+
+const REFUSED: Record<string, string> = {
+  owner: "This demo has used all its drafts. You can still add lines yourself.",
+  day: "Drafting has reached today's limit for all visitors. You can still add lines yourself.",
+  month: "Drafting has reached this month's budget. You can still add lines yourself.",
+};
+/** More than one request can cost: 8,000 tokens out and a full price list in, at the usual model's price. */
+const RESERVE_MICROS = 250_000;
+
+/** Drafts lines from notes. It saves nothing: the owner checks the draft in the editor first. */
+export async function draftFromNotes(id: string, notes: string): Promise<Failed | { ok: true; draft: Draft }> {
+  const text = z.string().trim().min(5, "Write a few words about the job first.").max(MAX_NOTES, `Use ${MAX_NOTES} characters or fewer.`).safeParse(notes);
+  if (!text.success) return invalid(text.error);
+  const db = await requireVisitor();
+  const [{ data: visitor }, quote, list] = await Promise.all([db.auth.getUser(), getQuote(id), priceList()]);
+  if (quote.approved || !visitor.user) return { ok: false, error: MESSAGES.locked };
+  // Prices and customer details stay here. The model sees item names, units and the notes.
+  const items = list.filter((i) => i.active).map((i, n) => ({ ref: `P${n + 1}`, id: i.id, name: i.name, unit: i.unit, category: i.category }));
+
+  const free = providerName() === "scripted";
+  const { data: use, error } = await admin().rpc("begin_ai_use", {
+    p_owner: visitor.user.id, p_reserve: free ? 0 : RESERVE_MICROS, p_owner_limit: limit("DRAFTS_PER_DEMO", 10),
+    p_day_limit: limit("DRAFTS_PER_DAY", 200), p_month_cap: limit("AI_MONTHLY_CAP_USD", 10) * 1_000_000,
+  }).single();
+  if (error) return failed(error);
+  if (use.refused) return { ok: false, error: REFUSED[use.refused] };
+
+  let cost: number | null = null; // Unknown means the full amount set aside is kept.
+  try {
+    const response = await getProvider().draft({ instructions: INSTRUCTIONS, input: draftInput(text.data, items), schema: draftSchema, notes: text.data, items });
+    cost = response.costMicros;
+    return { ok: true, draft: checkDraft(response.output, text.data, items) };
+  } catch (problem) {
+    if (problem instanceof ModelError) cost = problem.costMicros;
+    else if (!(problem instanceof BadDraft)) throw problem;
+    console.error("Drafting failed:", problem.message);
+    return { ok: false, error: "The draft didn't work this time. Your notes are still here. Try again, or add lines yourself." };
+  } finally {
+    if (cost !== null) await admin().rpc("finish_ai_use", { p_id: use.id, p_cost: cost });
+  }
 }
 
 export async function approveQuote(id: string, version: number, totalCents: number): Promise<Failed | { ok: true }> {

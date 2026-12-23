@@ -22,12 +22,12 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
     <main className="mx-auto grid w-full max-w-6xl flex-1 items-center gap-10 px-4 py-10 sm:px-6 lg:grid-cols-[5fr_6fr] lg:gap-14 lg:py-16">
       <div>
         {ended && <p role="status" className="mb-6 w-fit gap-mark">Your demo has ended. Start a new one below.</p>}
-        <h1 className="text-4xl leading-[1.05] font-bold text-white sm:text-6xl">Write tonight&rsquo;s quotes from your own price list.</h1>
+        <h1 className="text-4xl leading-[1.05] font-bold text-white sm:text-6xl">Turn tonight&rsquo;s rough notes into a quote.</h1>
         <p className="mt-5 max-w-[46ch] text-lg">
-          Pick the items, type the quantities, and the totals are worked out for you. Anything still missing is marked, and a quote can&rsquo;t be approved until it&rsquo;s complete.
+          Type what you saw on the roof. You get a draft priced from your own price list, with questions about anything you left out. Check it, approve it and download the PDF.
         </p>
         <div className="mt-8"><StartDemo /></div>
-        <p className="mt-4 text-sm">No sign-up. You get a private copy with 25 priced items and 15 quotes.</p>
+        <p className="mt-4 text-sm">No sign-up. You get a private copy with 25 priced items and 16 quotes.</p>
       </div>
       <QuoteSheet as="h2" quote={{
         number: 1015, customerName: "Carol Dempsey", address: "74 Ridgecrest Dr, Columbus, OH", phone: "", email: "",

@@ -3,37 +3,41 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { addPriceItem, approveQuote, deleteQuote, saveQuote } from "@/lib/actions";
+import { addPriceItem, approveQuote, deleteQuote, draftFromNotes, saveQuote } from "@/lib/actions";
 import { formatCents, formatHundredths, lineTotal, parseHundredths, parsePrice, parseQuantity, quoteTotals, MAX_TAX_BP } from "@/lib/money";
-import { blockers, MAX_LINES, quoteInput, unitFor, UNITS, type PriceItem, type QuoteInput } from "@/lib/quote";
+import { blockers, MAX_LINES, MAX_NOTES, quoteInput, unitFor, UNITS, type PriceItem, type QuoteInput } from "@/lib/quote";
 import type { Quote } from "@/lib/store";
 import { Confirm } from "./confirm";
 import { Totals } from "./quote-sheet";
 
 type Unit = PriceItem["unit"];
-interface Line { key: string; priceItemId: string | null; description: string; note: string; unit: Unit; quantity: string }
-type Fields = Omit<QuoteInput, "lines" | "taxBp"> & { tax: string };
+interface Line { key: string; priceItemId: string | null; description: string; note: string; unit: Unit; quantity: string; source: string; reason: string }
+type Fields = Omit<QuoteInput, "lines" | "taxBp" | "questions"> & { tax: string };
 
-const FIELDS = ["customerName", "phone", "email", "address", "service", "scope", "assumptions", "validUntil"] as const;
+const FIELDS = ["customerName", "phone", "email", "address", "service", "scope", "assumptions", "validUntil", "notes"] as const;
 
-export function QuoteEditor({ quote, priceList, today }: { quote: Quote; priceList: PriceItem[]; today: string }) {
+export function QuoteEditor({ quote, priceList, today, testMode }: { quote: Quote; priceList: PriceItem[]; today: string; testMode: boolean }) {
   const router = useRouter();
   const [fields, setFields] = useState<Fields>(() => ({
     ...(Object.fromEntries(FIELDS.map((f) => [f, quote[f]])) as Omit<Fields, "tax">),
     tax: quote.taxBp ? formatHundredths(quote.taxBp) : "",
   }));
   const [lines, setLines] = useState<Line[]>(() => quote.lines.map((l) => ({
-    key: l.id, priceItemId: l.priceItemId, description: l.description, note: l.note, unit: l.unit,
+    key: l.id, priceItemId: l.priceItemId, description: l.description, note: l.note, unit: l.unit, source: l.source, reason: l.reason,
     quantity: l.quantityHundredths === null ? "" : formatHundredths(l.quantityHundredths),
   })));
+  const [questions, setQuestions] = useState(quote.questions);
+  const [leftOut, setLeftOut] = useState<string[]>([]);
+  const [drafting, setDrafting] = useState(false);
   const [items, setItems] = useState(priceList);
   const [version, setVersion] = useState(quote.version);
-  const current = JSON.stringify([fields, lines]);
+  const current = JSON.stringify([fields, lines, questions]);
   const [saved, setSaved] = useState(current);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const picker = useRef<HTMLDialogElement>(null);
+  const redraft = useRef<HTMLDialogElement>(null);
   const approval = useRef<HTMLDialogElement>(null);
   const form = useRef<HTMLDivElement>(null);
   const dirty = current !== saved;
@@ -47,7 +51,7 @@ export function QuoteEditor({ quote, priceList, today }: { quote: Quote; priceLi
   });
   const taxBp = fields.tax.trim() ? parseHundredths(fields.tax.trim().replace(/%$/, ""), MAX_TAX_BP) : 0;
   const totals = quoteTotals(priced.map((l) => l.total ?? 0), taxBp ?? 0);
-  const missing = blockers({ ...fields, lines: priced }, today);
+  const missing = blockers({ ...fields, questions, lines: priced }, today);
   const partial = priced.some((l) => l.total === null);
 
   // Warn before unsaved work is lost, whether the tab closes or a link is followed.
@@ -77,7 +81,7 @@ export function QuoteEditor({ quote, priceList, today }: { quote: Quote; priceLi
   function addLine(item?: PriceItem) {
     const key = crypto.randomUUID();
     // Drawn at once, so focus is in place before the next key press.
-    flushSync(() => setLines((all) => [...all, { key, priceItemId: item?.id ?? null, description: item?.name ?? "", note: "", unit: item?.unit ?? "each", quantity: "" }]));
+    flushSync(() => setLines((all) => [...all, { key, priceItemId: item?.id ?? null, description: item?.name ?? "", note: "", unit: item?.unit ?? "each", quantity: "", source: "", reason: "" }]));
     picker.current?.close();
     focusOn(`${item ? "quantity" : "description"}-${key}`);
   }
@@ -85,6 +89,42 @@ export function QuoteEditor({ quote, priceList, today }: { quote: Quote; priceLi
     flushSync(() => setLines((all) => all.filter((l) => l.key !== key)));
     focusOn("add-line");
   }
+
+  const fromNotes = lines.filter((l) => l.source).length;
+
+  /** Replaces lines and questions from an earlier draft. Lines added by hand stay, and so does any wording already written. */
+  async function draft() {
+    redraft.current?.close();
+    setDrafting(true);
+    setMessage(null);
+    setLeftOut([]);
+    try {
+      const result = await draftFromNotes(quote.id, fields.notes);
+      if (!result.ok) return setMessage({ text: result.error, bad: true });
+      const found = result.draft;
+      setLines((all) => [
+        ...all.filter((l) => !l.source),
+        ...found.lines.map((l) => ({
+          key: crypto.randomUUID(), priceItemId: l.priceItemId, description: l.description, note: "", unit: l.unit, source: l.source, reason: l.reason,
+          quantity: l.quantityHundredths === null ? "" : formatHundredths(l.quantityHundredths),
+        })),
+      ].slice(0, MAX_LINES));
+      setQuestions(found.questions);
+      setFields((f) => ({ ...f, scope: f.scope.trim() ? f.scope : found.scope, assumptions: f.assumptions.trim() ? f.assumptions : found.assumptions }));
+      setLeftOut(found.leftOut);
+      const n = found.lines.length;
+      setMessage(n ? { text: `${n} ${n === 1 ? "line" : "lines"} drafted. Check each one, then save.` } : { text: "Nothing in your notes could be turned into a line. Add more detail, or add lines yourself.", bad: true });
+    } catch {
+      setMessage({ text: "The draft didn't work. Check your connection and try again.", bad: true });
+    } finally {
+      setDrafting(false);
+    }
+  }
+
+  const toInput = (): QuoteInput => ({
+    ...fields, questions, taxBp: taxBp ?? 0,
+    lines: priced.map(({ priceItemId, description, note, unit, quantityHundredths, source, reason }) => ({ priceItemId, description, note, unit, quantityHundredths, source, reason })),
+  });
 
   /** Returns the saved version, or null if something needs fixing first. */
   async function save(): Promise<number | null> {
@@ -94,10 +134,7 @@ export function QuoteEditor({ quote, priceList, today }: { quote: Quote; priceLi
       if (!l.item && !l.description.trim()) found[`description-${l.key}`] = "Describe this line, or remove it.";
     }
     if (taxBp === null) found.tax = "Enter a rate from 0 to 25, such as 7.5.";
-    const input: QuoteInput = {
-      ...fields, taxBp: taxBp ?? 0,
-      lines: priced.map(({ priceItemId, description, note, unit, quantityHundredths }) => ({ priceItemId, description, note, unit, quantityHundredths })),
-    };
+    const input = toInput();
     const parsed = quoteInput.safeParse(input);
     for (const issue of parsed.error?.issues ?? []) if (issue.path[0] !== "lines") found[String(issue.path[0])] ??= issue.message;
     setErrors(found);
@@ -140,7 +177,7 @@ export function QuoteEditor({ quote, priceList, today }: { quote: Quote; priceLi
       approval.current?.close();
       setMessage({ text: result.error, bad: true });
       // Saving again brings back the current prices, so the new total is on screen.
-      const latest = await saveQuote(quote.id, version, { ...fields, taxBp: taxBp ?? 0, lines: priced });
+      const latest = await saveQuote(quote.id, version, toInput());
       if (latest.ok) { setVersion(latest.version); setItems(latest.items); }
     } catch {
       approval.current?.close();
@@ -160,8 +197,44 @@ export function QuoteEditor({ quote, priceList, today }: { quote: Quote; priceLi
   );
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[1fr_17rem]">
-      <div ref={form} className="sheet p-4 sm:p-8">
+    <div className="grid gap-x-8 gap-y-6 lg:grid-cols-[19rem_1fr] lg:grid-rows-[auto_1fr]">
+      <section aria-label="Notes" className="lg:pt-1">
+        <label>
+          <span className="mb-2 block text-xl font-bold text-white">Your notes</span>
+          <textarea rows={6} maxLength={MAX_NOTES} value={fields.notes} onChange={set("notes")} disabled={drafting}
+            placeholder="Such as: replace gutter, 40 ft, one downspout" className="field" />
+        </label>
+        <p className="mt-1 text-sm">
+          {testMode ? "Test mode: simple word matching writes the draft, not AI." : "Your notes and item names are sent to Claude, an AI. Prices and customer details aren't."}
+        </p>
+        <button type="button" className="button primary mt-3 w-full" disabled={drafting || busy || fields.notes.trim().length < 5}
+          onClick={() => (fromNotes ? redraft.current?.showModal() : draft())}>
+          {drafting ? "Drafting…" : fromNotes ? "Draft again" : "Draft from notes"}
+        </button>
+        {questions.length > 0 && (
+          <div className="mt-6">
+            <h2 className="font-semibold text-white">Questions to answer</h2>
+            <p className="text-sm">Fix the quote if you need to, then mark each one done.</p>
+            <ul className="mt-2 divide-y divide-desk-light border-y border-desk-light">
+              {questions.map((q) => (
+                <li key={q} className="flex items-start justify-between gap-3 py-1">
+                  <span className="min-w-0 py-2 break-words">{q}</span>
+                  <button type="button" aria-label={`Done: ${q}`} className="min-h-11 shrink-0 font-semibold text-white underline underline-offset-4"
+                    onClick={() => setQuestions((all) => all.filter((x) => x !== q))}>Done</button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {leftOut.length > 0 && (
+          <div className="mt-6">
+            <h2 className="font-semibold text-white">Left out of the draft</h2>
+            <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">{leftOut.map((text, i) => <li key={i}>{text}</li>)}</ul>
+          </div>
+        )}
+      </section>
+
+      <div ref={form} className="sheet p-4 sm:p-8 lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <h1 className="border-b-2 border-ink pb-4 text-2xl font-bold">Quote {quote.number}</h1>
 
         <div className="mt-5 grid gap-4 sm:grid-cols-2">
@@ -177,14 +250,14 @@ export function QuoteEditor({ quote, priceList, today }: { quote: Quote; priceLi
         </div>
 
         <h2 className="mt-7 border-b border-ink pb-1.5 text-lg font-bold">Lines</h2>
-        {!lines.length && <p className="py-5 text-muted">No lines yet. Add the first one from your price list.</p>}
+        {!lines.length && <p className="py-5 text-muted">No lines yet. Draft them from your notes, or add the first one yourself.</p>}
         <ul className="divide-y divide-rule">
           {priced.map((l, i) => {
             const quantityError = errors[`quantity-${l.key}`];
             const descriptionError = errors[`description-${l.key}`];
             const name = l.item?.name ?? (l.description || `line ${i + 1}`);
             return (
-              <li key={l.key} className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-3 py-4 sm:grid-cols-[1fr_9.5rem_6.5rem]">
+              <li key={l.key} className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-3 py-4 sm:grid-cols-[1fr_9.5rem_8.5rem]">
                 <div className="col-span-2 min-w-0 sm:col-span-1">
                   {l.item ? <p className="font-semibold break-words">{l.item.name}</p> : (
                     <label>
@@ -195,6 +268,11 @@ export function QuoteEditor({ quote, priceList, today }: { quote: Quote; priceLi
                     </label>
                   )}
                   {l.item && <p className="text-sm text-muted">{formatCents(l.item.unitPriceCents)} per {l.unit === "each" ? "item" : l.unit}{!l.item.active && ", removed from your price list"}</p>}
+                  {l.source && (
+                    <p className="mt-1 border-l-2 border-field pl-2 text-sm break-words text-muted">
+                      From your notes: &ldquo;{l.source}&rdquo;{l.reason && <span className="block">{l.reason}</span>}
+                    </p>
+                  )}
                   <input aria-label={`Note for ${name}`} placeholder="Add a note, such as where it goes" value={l.note} maxLength={200} onChange={(e) => change(l.key, { note: e.target.value })}
                     className="mt-1 w-full border-b border-rule py-2 text-sm placeholder:text-muted hover:border-field" />
                 </div>
@@ -248,7 +326,7 @@ export function QuoteEditor({ quote, priceList, today }: { quote: Quote; priceLi
         </div>
       </div>
 
-      <aside className="lg:sticky lg:top-6 lg:self-start">
+      <aside className="lg:sticky lg:top-6 lg:col-start-1 lg:row-start-2 lg:self-start">
         <h2 className="text-xl font-bold text-white">{missing.length ? "Before you can approve" : "Ready to approve"}</h2>
         {missing.length ? (
           <ul className="mt-3 flex flex-col items-start gap-2">{missing.map((m) => <li key={m}><span className="gap-mark">{m}</span></li>)}</ul>
@@ -261,13 +339,22 @@ export function QuoteEditor({ quote, priceList, today }: { quote: Quote; priceLi
             </>}
           </p>
           <div className="flex gap-3 lg:flex-col">
-            <button type="button" className="button on-desk flex-1" disabled={busy || !dirty} onClick={save}>Save draft</button>
-            <button type="button" className="button primary flex-1" disabled={busy || missing.length > 0} onClick={review}>Approve quote</button>
+            <button type="button" className="button on-desk flex-1" disabled={busy || drafting || !dirty} onClick={save}>Save draft</button>
+            <button type="button" className="button primary flex-1" disabled={busy || drafting || missing.length > 0} onClick={review}>Approve quote</button>
           </div>
         </div>
         <Confirm label="Delete draft" title={`Delete quote ${quote.number}?`} text="This deletes the draft and the customer's details with it. It can't be undone." confirm="Delete draft" danger
           className="mt-4 mb-28 min-h-11 text-sm underline underline-offset-4 hover:text-white lg:mb-0" action={() => deleteQuote(quote.id)} />
       </aside>
+
+      <dialog ref={redraft} aria-label="Draft again?" className="w-[min(28rem,calc(100vw-2rem))] p-6">
+        <h2 className="text-xl font-bold">Draft again?</h2>
+        <p className="mt-2">This replaces {fromNotes === 1 ? "the line" : `the ${fromNotes} lines`} drafted from your notes, including your edits to {fromNotes === 1 ? "it" : "them"}. Lines you added yourself stay.</p>
+        <div className="mt-6 flex flex-wrap justify-end gap-3">
+          <button type="button" className="button on-sheet" onClick={() => redraft.current?.close()}>Keep these lines</button>
+          <button type="button" className="button primary" onClick={draft}>Draft again</button>
+        </div>
+      </dialog>
 
       <dialog ref={approval} aria-label={`Approve quote ${quote.number}?`} className="w-[min(28rem,calc(100vw-2rem))] p-6">
         <h2 className="text-xl font-bold">Approve quote {quote.number}?</h2>

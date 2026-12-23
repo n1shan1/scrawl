@@ -5,7 +5,10 @@ import { QuoteSheet } from "@/components/quote-sheet";
 import { reopenQuote } from "@/lib/actions";
 import { businessToday, formatDay, formatMoment } from "@/lib/company";
 import { formatCents } from "@/lib/money";
+import { providerName } from "@/lib/model";
 import { getQuote, priceList, type Quote } from "@/lib/store";
+
+export const maxDuration = 90; // Seconds. Drafting can take most of a minute.
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -17,7 +20,7 @@ const ACTIONS: Record<string, string> = { created: "Created", approved: "Approve
 
 export default async function QuotePage({ params }: Props) {
   const quote = await getQuote((await params).id);
-  if (!quote.approved) return <QuoteEditor quote={quote} priceList={await priceList()} today={businessToday()} />;
+  if (!quote.approved) return <QuoteEditor quote={quote} priceList={await priceList()} today={businessToday()} testMode={providerName() === "scripted"} />;
   return <Approved quote={quote} />;
 }
 

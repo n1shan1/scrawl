@@ -33,7 +33,7 @@ const add = async (page: Page, search: string, quantity: string) => {
 
 test("writes a quote from nothing, approves it and downloads the PDF", async ({ demo: page }) => {
   await page.getByRole("button", { name: "New quote" }).click();
-  await expect(page.getByRole("heading", { name: "Quote 1016" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Quote 1017" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Approve quote" })).toBeDisabled();
   await page.getByLabel("Customer").fill("Alex Romero");
   await page.getByLabel("Job", { exact: true }).fill("Skylight and flashing");
@@ -60,7 +60,7 @@ test("writes a quote from nothing, approves it and downloads the PDF", async ({ 
   const download = page.waitForEvent("download");
   await page.getByRole("link", { name: "Download PDF" }).click();
   const file = await download;
-  expect(file.suggestedFilename()).toBe("quote-1016.pdf");
+  expect(file.suggestedFilename()).toBe("quote-1017.pdf");
   const { text } = await extractText(new Uint8Array(await readFile(await file.path())), { mergePages: true });
   for (const part of ["Alex Romero", "Skylight kit", "3.5 hour", "$1,187.50", "$89.06", "$1,276.56"]) expect(text).toContain(part);
 
@@ -147,6 +147,64 @@ test("removes, restores, deletes and resets", async ({ demo: page }) => {
   await expect(page.getByText("Owen Marsh")).toBeVisible();
 });
 
+test("drafts a quote from notes, then holds it until every gap is dealt with", async ({ demo: page }) => {
+  await page.getByRole("link", { name: /Ellen Voss/ }).click();
+  await page.getByRole("button", { name: "Draft from notes" }).click();
+  await expect(page.getByText("3 lines drafted. Check each one, then save.")).toBeVisible();
+  await expect(page.getByLabel("Quantity of Step flashing")).toHaveValue("20");
+  await expect(page.getByLabel("Quantity of Replace damaged shingle")).toHaveValue("2");
+  await expect(page.getByLabel("Quantity of Steep roof charge")).toHaveValue("");
+  await expect(page.getByText("From your notes: “two damaged shingles”")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve quote" })).toBeDisabled();
+
+  // Nothing is saved until the owner says so, and questions survive a reload once it is.
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("From your notes: “two damaged shingles”")).toBeVisible();
+  await page.getByLabel("Quantity of Steep roof charge").fill("1");
+  await expect(page.getByRole("button", { name: "Approve quote" })).toBeDisabled();
+  const done = page.getByRole("button", { name: /^Done:/ });
+  await expect(done.first()).toBeVisible();
+  while (await done.count()) await done.first().click();
+  await page.getByRole("button", { name: "Approve quote" }).click();
+  await expect(page.getByRole("dialog")).toContainText("$501.00"); // 370 + 76 + 55
+  await page.getByRole("dialog").getByRole("button", { name: "Approve quote" }).click();
+  await expect(page.getByRole("link", { name: "Download PDF" })).toBeVisible();
+  await expect(page.getByText("From your notes")).toHaveCount(0);
+});
+
+test("drafting again keeps lines added by hand, and stops at the limit", async ({ demo: page }) => {
+  await page.getByRole("link", { name: /Ellen Voss/ }).click();
+  await add(page, "drip edge", "12");
+  await page.getByRole("button", { name: "Draft from notes" }).click();
+  await expect(page.getByLabel("Quantity of Step flashing")).toHaveValue("20");
+  await page.getByLabel("Your notes").fill("one pipe boot, solar panel");
+  for (const next of ["2 lines drafted.", "2 lines drafted.", "This demo has used all its drafts."]) {
+    await page.getByRole("button", { name: "Draft again" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Draft again" }).click();
+    await expect(page.getByText(next)).toBeVisible();
+  }
+  await expect(page.getByLabel("Quantity of Drip edge")).toHaveValue("12");
+  await expect(page.getByLabel("Quantity of Step flashing")).toHaveCount(0);
+  await expect(page.getByLabel("Quantity of Pipe boot, replace")).toHaveValue("1");
+  await expect(page.getByText("Needs a price", { exact: true })).toBeVisible();
+});
+
+test("keeps the notes when drafting fails", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Try the demo" }).click();
+  await page.getByRole("link", { name: /Ellen Voss/ }).click();
+  await expect(page.getByLabel("Your notes")).toBeVisible();
+  await page.context().setOffline(true);
+  await page.getByRole("button", { name: "Draft from notes" }).click();
+  await expect(page.getByText("The draft didn't work. Check your connection and try again.")).toBeVisible();
+  await expect(page.getByLabel("Your notes")).toHaveValue(/two damaged shingles/);
+  await page.context().setOffline(false);
+  await page.getByRole("button", { name: "Draft from notes" }).click();
+  await expect(page.getByText("3 lines drafted.")).toBeVisible();
+});
+
 for (const width of [360, 768, 1440]) {
   test(`fits a ${width} px screen`, async ({ demo: page }, info) => {
     await page.setViewportSize({ width, height: 900 });
@@ -161,6 +219,12 @@ for (const width of [360, 768, 1440]) {
     await page.getByRole("button", { name: "Add from price list" }).click();
     await page.screenshot({ path: info.outputPath("picker.png") });
     await page.getByRole("button", { name: "Close" }).click();
+    await page.goto("/quotes");
+    await page.getByRole("link", { name: /Ellen Voss/ }).click();
+    await page.getByRole("button", { name: "Draft from notes" }).click();
+    await expect(page.getByText("3 lines drafted.")).toBeVisible();
+    await shot("draft");
+    page.once("dialog", (d) => d.accept());
     await page.getByRole("link", { name: "Price list" }).click();
     await expect(page.getByRole("heading", { name: "Price list" })).toBeVisible();
     await page.getByRole("button", { name: "Edit Step flashing" }).click();

@@ -35,10 +35,10 @@ const input = (lines: Json[], more = {}) => ({
 const save = (db: Db, id: string, version: number, p: Json) => db.rpc("save_quote", { p_id: id, p_version: version, p });
 
 describe("demo data", () => {
-  it("has 25 priced items and 15 quotes, all with totals the app agrees with", async () => {
+  it("has 25 priced items and 16 quotes, all with totals the app agrees with", async () => {
     expect(await items(ana)).toHaveLength(25);
     const { data } = await ana.from("quote").select("*, quote_line(*)").throwOnError();
-    expect(data).toHaveLength(15);
+    expect(data).toHaveLength(16);
     for (const q of data) {
       const lines = q.quote_line.map((l) => l.quantity && l.unit_price_cents ? lineTotal(Math.round(l.quantity * 100), l.unit_price_cents) : 0);
       expect(q.total_cents, `quote ${q.number}`).toBe(quoteTotals(lines, q.tax_bp).total);
@@ -51,7 +51,7 @@ describe("demo data", () => {
     expect(await items(db)).toHaveLength(25);
     await db.rpc("create_quote").throwOnError();
     await db.rpc("reset_demo").throwOnError();
-    expect((await db.from("quote").select("id").throwOnError()).data).toHaveLength(15);
+    expect((await db.from("quote").select("id").throwOnError()).data).toHaveLength(16);
   });
   it("limits how many demos one visitor starts", async () => {
     const p_client = `test-${Math.random()}`;
@@ -65,6 +65,27 @@ describe("demo data", () => {
     expect((await ana.rpc("clear_old_demos")).error).toBeTruthy();
     await admin.rpc("clear_old_demos").throwOnError();
     expect(await items(ana)).toHaveLength(25);
+  });
+});
+
+describe("AI limits", () => {
+  const begin = async (p_owner: string, limits: { owner?: number; day?: number; cap?: number }, p_reserve = 0) =>
+    (await admin.rpc("begin_ai_use", { p_owner, p_reserve, p_owner_limit: limits.owner ?? 1e6, p_day_limit: limits.day ?? 1e6, p_month_cap: limits.cap ?? 1e12 }).single().throwOnError()).data;
+
+  it("stops at each limit, even when requests arrive together", async () => {
+    const owner = userIds[0];
+    const answers = await Promise.all([1, 2, 3, 4, 5].map(() => begin(owner, { owner: 2 })));
+    expect(answers.map((a) => a.refused).filter(Boolean)).toEqual(["owner", "owner", "owner"]);
+    expect((await begin(userIds[1], { day: 0 })).refused).toBe("day");
+    expect((await begin(userIds[1], { cap: 99 }, 100)).refused).toBe("month");
+    const { id } = await begin(userIds[1], {}, 5000);
+    await admin.rpc("finish_ai_use", { p_id: id, p_cost: 1234 }).throwOnError();
+    expect((await admin.from("ai_use").select("cost_micros").eq("id", id).single().throwOnError()).data.cost_micros).toBe(1234);
+    await admin.from("ai_use").delete().in("id", [id, ...answers.flatMap((a) => a.id ?? [])]).throwOnError();
+  });
+  it("can't be reached by visitors", async () => {
+    expect((await ana.rpc("finish_ai_use", { p_id: 1, p_cost: 0 })).error).toBeTruthy();
+    expect((await ana.from("ai_use").select("id")).error).toBeTruthy();
   });
 });
 
@@ -127,6 +148,7 @@ describe("a quote", () => {
     expect(await attempt(input([line(item.id, null)]))).toBe("incomplete");
     expect(await attempt(input([line(item.id, 100)], { customerName: " " }))).toBe("incomplete");
     expect(await attempt(input([line(item.id, 100)], { validUntil: "2020-01-01" }))).toBe("expired");
+    expect(await attempt(input([line(item.id, 100)], { questions: ["How long is the wall?"] }))).toBe("incomplete");
     expect(await attempt(input([line(item.id, 100)]))).toBeUndefined();
   });
 

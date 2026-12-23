@@ -16,12 +16,13 @@ export async function priceList(): Promise<PriceItem[]> {
 export async function quoteList() {
   const db = await requireVisitor();
   const { data } = await db.from("quote")
-    .select("id, number, status, total_cents, valid_until, created_at, lead(service, customer(name)), quote_line(quantity, unit_price_cents)")
+    .select("id, number, status, total_cents, valid_until, created_at, notes, questions, lead(service, customer(name)), quote_line(quantity, unit_price_cents)")
     .order("number", { ascending: false }).throwOnError();
   return data.map((q) => ({
     id: q.id, number: q.number, approved: q.status === "approved", totalCents: q.total_cents, validUntil: q.valid_until,
     createdAt: q.created_at, service: q.lead.service, customerName: q.lead.customer.name,
-    gaps: q.quote_line.filter((l) => l.quantity === null || l.unit_price_cents === null).length,
+    gaps: q.quote_line.filter((l) => l.quantity === null || l.unit_price_cents === null).length + q.questions.length,
+    onlyNotes: !q.quote_line.length && !!q.notes,
   }));
 }
 
@@ -37,12 +38,12 @@ export async function getQuote(id: string) {
   return {
     id: q.id, number: q.number, approved: q.status === "approved", version: q.version, approvedAt: q.approved_at, createdAt: q.created_at,
     customerName: customer.name, phone: customer.phone, email: customer.email, address: customer.address,
-    service: q.lead.service, scope: q.scope, assumptions: q.assumptions, validUntil: q.valid_until, taxBp: q.tax_bp,
+    service: q.lead.service, scope: q.scope, assumptions: q.assumptions, validUntil: q.valid_until, taxBp: q.tax_bp, notes: q.notes, questions: q.questions,
     subtotalCents: q.subtotal_cents, taxCents: q.tax_cents, totalCents: q.total_cents,
     lines: q.quote_line.map((l) => ({
       id: l.id, priceItemId: l.price_item_id, description: l.description, note: l.note, unit: l.unit as Unit,
       quantityHundredths: l.quantity === null ? null : Math.round(l.quantity * 100),
-      unitPriceCents: l.unit_price_cents, totalCents: l.total_cents,
+      unitPriceCents: l.unit_price_cents, totalCents: l.total_cents, source: l.source, reason: l.reason,
     })),
     activity: q.activity,
   };

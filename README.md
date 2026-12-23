@@ -1,10 +1,10 @@
 # Quote assistant
 
-A quote tool for a roofing contractor. Pick items from a price list, type quantities, fill the gaps, approve, and download a PDF.
+A quote tool for a roofing contractor. Type rough notes, get a draft priced from your own price list, fill the gaps, approve, and download a PDF.
 
 This is a concept project. Harrow & Pike Roofing, its customers and its prices are invented. Nothing is ever sent to a customer.
 
-**Status:** step 1 of 4, the complete manual tool. There is no AI yet. Next: notes to quote lines, then photos, then a published evaluation.
+**Status:** steps 1 and 2 of 4: the manual tool, and drafting from notes. Next: photos, then a published evaluation. Drafting has been tested with stand-in answers, not yet with real Claude replies.
 
 ## Run it
 
@@ -15,6 +15,7 @@ npm install
 npm run db:start
 cp .env.example .env.local
 npx supabase status -o env   # Copy SECRET_KEY and PUBLISHABLE_KEY into .env.local
+# To draft without an AI key, set MODEL_PROVIDER=scripted. It matches words and is labelled "Test mode".
 npm run dev
 ```
 
@@ -22,10 +23,11 @@ Open http://localhost:3001. The local database uses ports 54420 to 54429, so it 
 
 ## Demo steps
 
-1. Choose **Try the demo**. You get a private copy with 25 priced items and 15 quotes.
-2. Open **Beth Sandoval**. One line isn't on the price list, so it is marked "Needs a price" and the quote can't be approved.
-3. Type a price and choose **Add to price list**. The gap closes and the total updates.
-4. Choose **Approve quote**, check the total, and download the PDF.
+1. Choose **Try the demo**. You get a private copy with 25 priced items and 16 quotes.
+2. Open **Ellen Voss**, which has only rough notes, and choose **Draft from notes**. Each line shows the words it came from, and missing details become questions.
+3. Open **Beth Sandoval**. One line isn't on the price list, so it is marked "Needs a price" and the quote can't be approved.
+4. Type a price and choose **Add to price list**. The gap closes and the total updates.
+5. Choose **Approve quote**, check the total, and download the PDF.
 
 ## Checks
 
@@ -47,7 +49,28 @@ npm run test:e2e    # Builds the app, then runs the browser tests.
 - **Each demo visitor is an anonymous Supabase user.** Row-level security keeps their copy private. A database job deletes demos after 24 hours.
 - **PDFs are made with `pdfkit`** and use the same Archivo font as the site (`src/fonts`, SIL Open Font License).
 
+## How drafting is kept safe
+
+The model returns lines, each with an item, quantity, unit, reason and the words it came from. `src/lib/draft.ts` checks all of it before the owner sees it.
+
+| If the model | Then |
+|---|---|
+| picks an item that isn't on the price list | the line is marked "Needs a price" and a question is added |
+| gives a quantity that isn't in the words it quotes | the quantity is left blank and a question is added |
+| counts feet when the item is priced per square | the same |
+| adds work the notes don't mention | the line is left out, and the owner is told |
+| writes a scope or assumption with a number that isn't in the notes | that text is left out |
+| stops early or returns the wrong shape | nothing is used, and the notes stay as they were |
+
+- A draft is never saved or approved by itself. Open questions block approval, in the database too.
+- The model gets item names, units and the notes. It never gets prices or customer details.
+- Limits: 10 drafts per demo, 200 a day for the site, and $10 a month. The most a request could cost is set aside before it is sent. Set a cap in the Claude Console too.
+- To use another AI, add a provider in `src/lib/model`. Claude Opus 5.6 keeps requests for 30 days.
+
 ## Known limits
+
+- The quantity check compares numbers, not meaning. It can't tell that "20 ft" belongs to a different item if the model quotes the wrong words, so the source is shown beside each line.
+- Quantities that need adding up, such as "two walls of 12 ft", are left blank with a question.
 
 - Tax is one rate on the whole subtotal. There are no discounts or untaxed lines.
 - Lines can't be reordered.

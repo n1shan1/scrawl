@@ -3,6 +3,8 @@ import { formatHundredths, MAX_PRICE, MAX_QUANTITY, MAX_TAX_BP } from "./money";
 
 export const UNITS = ["each", "linear ft", "sq ft", "square", "sheet", "hour", "day", "job"] as const;
 export const MAX_LINES = 60;
+export const MAX_NOTES = 4000;
+export const MAX_QUESTIONS = 12;
 
 /** The unit to show beside a quantity: "1 hour", "3.5 hours", "20 linear ft". */
 export const unitFor = (unit: string, quantityHundredths: number | null) =>
@@ -30,6 +32,9 @@ export const lineInput = z.object({
   note: text(200),
   unit: z.enum(UNITS),
   quantityHundredths: z.number().int().min(1).max(MAX_QUANTITY).nullable(),
+  /** The words in the notes this line came from, and why. Empty for lines added by hand. */
+  source: text(300),
+  reason: text(200),
 }).refine((line) => line.priceItemId || line.description, { path: ["description"], error: "Describe this line, or remove it." });
 
 export const quoteInput = z.object({
@@ -41,6 +46,8 @@ export const quoteInput = z.object({
   scope: text(2000),
   assumptions: text(2000),
   validUntil: z.iso.date("Choose a date."),
+  notes: text(MAX_NOTES),
+  questions: z.array(text(300).min(1)).max(MAX_QUESTIONS),
   taxBp: z.number().int().min(0).max(MAX_TAX_BP),
   lines: z.array(lineInput).max(MAX_LINES, `A quote can have ${MAX_LINES} lines at most.`),
 });
@@ -50,6 +57,7 @@ export type QuoteInput = z.infer<typeof quoteInput>;
 export function blockers(quote: {
   customerName: string;
   validUntil: string;
+  questions: string[];
   lines: { unitPriceCents: number | null; quantityHundredths: number | null }[];
 }, today: string): string[] {
   const count = (n: number, one: string, many: string) => (n ? [n === 1 ? one : `${n} ${many}`] : []);
@@ -58,6 +66,7 @@ export function blockers(quote: {
     ...(quote.lines.length ? [] : ["Add at least one line"]),
     ...count(quote.lines.filter((l) => l.unitPriceCents === null).length, "1 line needs a price", "lines need a price"),
     ...count(quote.lines.filter((l) => l.quantityHundredths === null).length, "1 line needs a quantity", "lines need a quantity"),
+    ...count(quote.questions.length, "1 question to answer", "questions to answer"),
     ...(quote.validUntil >= today ? [] : ["Choose a valid-until date that hasn't passed"]),
   ];
 }

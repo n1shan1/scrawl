@@ -43,6 +43,20 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"ai_use": {
+                  Row: {
+                    "cost_micros": number,"created_at": string,"id": number,"owner_id": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "cost_micros": number,"created_at"?: string,"id"?: never,"owner_id"?: string | null
+                  }
+                  Update: {
+                    "cost_micros"?: number,"created_at"?: string,"id"?: never,"owner_id"?: string | null
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"customer": {
                   Row: {
                     "address": string,"contact_consent": boolean,"created_at": string,"email": string,"id": string,"name": string,"owner_id": string,"phone": string
@@ -107,14 +121,14 @@ isOneToOne: false
                   ]
                 },"quote": {
                   Row: {
-                    "approved_at": string | null,"assumptions": string,"created_at": string,"id": string,"lead_id": string,"number": number,"owner_id": string,"scope": string,"status": string,"subtotal_cents": number,"tax_bp": number,"tax_cents": number,"total_cents": number,"updated_at": string,"valid_until": string,"version": number
+                    "approved_at": string | null,"assumptions": string,"created_at": string,"id": string,"lead_id": string,"notes": string,"number": number,"owner_id": string,"questions": (string)[],"scope": string,"status": string,"subtotal_cents": number,"tax_bp": number,"tax_cents": number,"total_cents": number,"updated_at": string,"valid_until": string,"version": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "approved_at"?: string | null,"assumptions"?: string,"created_at"?: string,"id"?: string,"lead_id": string,"number": number,"owner_id": string,"scope"?: string,"status"?: string,"subtotal_cents"?: number,"tax_bp"?: number,"tax_cents"?: number,"total_cents"?: number,"updated_at"?: string,"valid_until": string,"version"?: number
+                    "approved_at"?: string | null,"assumptions"?: string,"created_at"?: string,"id"?: string,"lead_id": string,"notes"?: string,"number": number,"owner_id": string,"questions"?: (string)[],"scope"?: string,"status"?: string,"subtotal_cents"?: number,"tax_bp"?: number,"tax_cents"?: number,"total_cents"?: number,"updated_at"?: string,"valid_until": string,"version"?: number
                   }
                   Update: {
-                    "approved_at"?: string | null,"assumptions"?: string,"created_at"?: string,"id"?: string,"lead_id"?: string,"number"?: number,"owner_id"?: string,"scope"?: string,"status"?: string,"subtotal_cents"?: number,"tax_bp"?: number,"tax_cents"?: number,"total_cents"?: number,"updated_at"?: string,"valid_until"?: string,"version"?: number
+                    "approved_at"?: string | null,"assumptions"?: string,"created_at"?: string,"id"?: string,"lead_id"?: string,"notes"?: string,"number"?: number,"owner_id"?: string,"questions"?: (string)[],"scope"?: string,"status"?: string,"subtotal_cents"?: number,"tax_bp"?: number,"tax_cents"?: number,"total_cents"?: number,"updated_at"?: string,"valid_until"?: string,"version"?: number
                   }
                   Relationships: [
                     {
@@ -127,14 +141,14 @@ isOneToOne: true
                   ]
                 },"quote_line": {
                   Row: {
-                    "description": string,"id": string,"note": string,"owner_id": string,"position": number,"price_item_id": string | null,"quantity": number | null,"quote_id": string,"total_cents": number | null,"unit": string,"unit_price_cents": number | null
+                    "description": string,"id": string,"note": string,"owner_id": string,"position": number,"price_item_id": string | null,"quantity": number | null,"quote_id": string,"reason": string,"source": string,"total_cents": number | null,"unit": string,"unit_price_cents": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "description": string,"id"?: string,"note"?: string,"owner_id": string,"position": number,"price_item_id"?: string | null,"quantity"?: number | null,"quote_id": string,"total_cents"?: never,"unit": string,"unit_price_cents"?: number | null
+                    "description": string,"id"?: string,"note"?: string,"owner_id": string,"position": number,"price_item_id"?: string | null,"quantity"?: number | null,"quote_id": string,"reason"?: string,"source"?: string,"total_cents"?: never,"unit": string,"unit_price_cents"?: number | null
                   }
                   Update: {
-                    "description"?: string,"id"?: string,"note"?: string,"owner_id"?: string,"position"?: number,"price_item_id"?: string | null,"quantity"?: number | null,"quote_id"?: string,"total_cents"?: never,"unit"?: string,"unit_price_cents"?: number | null
+                    "description"?: string,"id"?: string,"note"?: string,"owner_id"?: string,"position"?: number,"price_item_id"?: string | null,"quantity"?: number | null,"quote_id"?: string,"reason"?: string,"source"?: string,"total_cents"?: never,"unit"?: string,"unit_price_cents"?: number | null
                   }
                   Relationships: [
                     {
@@ -157,11 +171,19 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "allow_demo_start":
+            "add_demo_quotes":
+{ Args: Record<PropertyKey, never>; Returns: undefined
+                           },
+"allow_demo_start":
 { Args: { "p_client": string,"p_limit": number }; Returns: boolean
                            },
 "approve_quote":
 { Args: { "p_id": string,"p_total": number,"p_version": number }; Returns: undefined
+                           },
+"begin_ai_use":
+{ Args: { "p_day_limit": number,"p_month_cap": number,"p_owner": string,"p_owner_limit": number,"p_reserve": number }; Returns: {
+              "id": number,"refused": string
+            }[]
                            },
 "business_today":
 { Args: Record<PropertyKey, never>; Returns: string
@@ -175,6 +197,9 @@ isOneToOne: false
 "delete_quote":
 { Args: { "p_id": string }; Returns: undefined
                            },
+"finish_ai_use":
+{ Args: { "p_cost": number,"p_id": number }; Returns: undefined
+                           },
 "lock_draft":
 { Args: { "p_id": string,"p_version": number }; Returns: {
               "approved_at": string | null,
@@ -182,8 +207,10 @@ isOneToOne: false
 "created_at": string,
 "id": string,
 "lead_id": string,
+"notes": string,
 "number": number,
 "owner_id": string,
+"questions": (string)[],
 "scope": string,
 "status": string,
 "subtotal_cents": number,
