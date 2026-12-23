@@ -13,7 +13,7 @@ const test = base.extend<{ demo: Page }>({
     page.on("console", (m) => { if (["error", "warning"].includes(m.type())) problems.push(m.text()); });
     page.on("pageerror", (e) => problems.push(e.message));
     await page.goto("/");
-    await page.getByRole("button", { name: "Try the demo" }).click();
+    await page.getByRole("button", { name: "Try the demo" }).first().click();
     await expect(page.getByRole("heading", { name: "Quotes", exact: true })).toBeVisible();
     await run(page);
     const cookies = (await page.context().cookies()).filter((c) => c.name.includes("auth-token")).sort((a, b) => a.name.localeCompare(b.name));
@@ -193,7 +193,7 @@ test("drafting again keeps lines added by hand, and stops at the limit", async (
 
 test("keeps the notes when drafting fails", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Try the demo" }).click();
+  await page.getByRole("button", { name: "Try the demo" }).first().click();
   await page.getByRole("link", { name: /Ellen Voss/ }).click();
   await expect(page.getByLabel("Your notes")).toBeVisible();
   await page.context().setOffline(true);
