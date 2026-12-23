@@ -14,7 +14,7 @@ export function claudeProvider(options: { model?: string; client?: Anthropic } =
   const client = options.client ?? new Anthropic({ maxRetries: 1 });
 
   return {
-    async draft({ instructions, input, schema }) {
+    async draft({ instructions, input, schema, photos }) {
       let response;
       try {
         response = await client.beta.messages.create({
@@ -25,7 +25,13 @@ export function claudeProvider(options: { model?: string; client?: Anthropic } =
           betas: ["server-side-fallback-2026-07-01"],
           fallbacks: "default",
           system: instructions,
-          messages: [{ role: "user", content: input }],
+          messages: [{ role: "user", content: [
+            ...photos.flatMap(({ number, jpeg }) => [
+              { type: "text" as const, text: `Photo ${number}:` },
+              { type: "image" as const, source: { type: "base64" as const, media_type: "image/jpeg" as const, data: Buffer.from(jpeg).toString("base64") } },
+            ]),
+            { type: "text", text: input },
+          ] }],
         }, { timeout: 55_000, signal: AbortSignal.timeout(75_000) });
       } catch (error) {
         const reason = error instanceof Anthropic.AuthenticationError ? "Claude rejected the credentials. Check ANTHROPIC_API_KEY."

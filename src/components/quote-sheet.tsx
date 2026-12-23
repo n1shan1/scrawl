@@ -3,7 +3,7 @@ import { formatCents, formatHundredths } from "@/lib/money";
 import { formatQuantity } from "@/lib/quote";
 import type { Quote } from "@/lib/store";
 
-type Shown = Pick<Quote, "number" | "customerName" | "address" | "phone" | "email" | "service" | "scope" | "assumptions" | "validUntil" | "taxBp" | "subtotalCents" | "taxCents" | "totalCents"> & { lines: Omit<Quote["lines"][number], "source" | "reason">[] };
+type Shown = Pick<Quote, "number" | "customerName" | "address" | "phone" | "email" | "service" | "scope" | "assumptions" | "validUntil" | "taxBp" | "subtotalCents" | "taxCents" | "totalCents"> & { lines: Omit<Quote["lines"][number], "source" | "reason" | "photoId" | "seen">[] };
 
 /** A finished quote, as the customer would see it. */
 export function QuoteSheet({ quote, as: Heading = "h1" }: { quote: Shown; as?: "h1" | "h2" }) {

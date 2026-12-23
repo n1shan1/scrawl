@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it, vi } from "vitest";
 import { BadDraft, checkDraft, draftSchema, numbersIn, type DraftItem } from "@/lib/draft";
@@ -88,6 +89,60 @@ describe("bad answers", () => {
   });
 });
 
+describe("photos", () => {
+  const photos = [{ id: "one", number: 1 }, { id: "three", number: 3 }];
+  const finding = (more = {}) => ({ ref: "F1", photo: 1, seen: "Rust along the metal by the wall", assumed: "The wood under it may be wet", ...more });
+  const look = (findings: unknown[], lines: unknown[] = [], more = {}) => checkDraft(answer(lines, { findings, ...more }), notes, items, photos);
+  const fromPhoto = (more = {}) => line({ source: "", finding: "F1", quantity: null, ...more });
+
+  it("keeps what is seen apart from what is assumed", () => {
+    const draft = look([finding(), finding({ ref: "F2", photo: 3, seen: "Two shingles are cracked", assumed: null })]);
+    expect(draft.photos).toEqual([
+      { id: "one", seen: ["Rust along the metal by the wall"], assumed: ["The wood under it may be wet"] },
+      { id: "three", seen: ["Two shingles are cracked"], assumed: [] },
+    ]);
+  });
+  it.each(["The flashing is probably leaking", "Stains suggest a leak", "Rust caused by standing water", "The decking may be rotten", "The boot appears split"])("files %j as assumed, and lets no line rest on it", (seen) => {
+    const draft = look([finding({ seen, assumed: null })], [fromPhoto()]);
+    expect(draft.photos[0]).toMatchObject({ seen: [], assumed: [seen] });
+    expect(draft.lines).toEqual([]);
+    expect(draft.leftOut).toEqual(["Step flashing: it rests on a guess about photo 1, not on something you can see there."]);
+  });
+  it.each(["About 20 ft of rusted metal", "A 7/12 slope", "A 7 in 12 slope", "Twenty feet of flashing", "Shingles worth $300", "A gap of 3 inches", "2 squares of torn shingles"])("drops the measurement in %j, even if the notes have that number", (seen) => {
+    const draft = look([finding({ seen, assumed: seen })], [fromPhoto()]);
+    expect(draft.photos[0]).toMatchObject({ seen: [], assumed: [] });
+    expect(draft.lines).toEqual([]);
+    expect(draft.leftOut[0]).toBe("Photo 1: a note gave a measurement. Photos can't show one, so measure it on site.");
+  });
+  it("adds a line that only a photo supports, but never its quantity", () => {
+    expect(look([finding()], [fromPhoto()]).lines[0]).toMatchObject({ priceItemId: "step", quantityHundredths: null, source: "", photoId: "one", seen: "Rust along the metal by the wall" });
+    for (const quantity of [1, 2, 20]) {
+      const draft = look([finding({ seen: "Two cracked shingles" })], [fromPhoto({ item: "P2", unit: "each", quantity })]);
+      expect(draft.lines[0].quantityHundredths, String(quantity)).toBeNull();
+      expect(draft.questions).toEqual([`Replace damaged shingle: how much is it? Photo 1 shows the work, but the app doesn't take quantities from photos.`]);
+    }
+    expect(look([finding()], [fromPhoto({ item: "P4", unit: "job", quantity: 1 })]).lines[0].quantityHundredths).toBe(100); // A job is always one.
+  });
+  it("links a photo to a line the notes support, and drops words that aren't in the notes", () => {
+    expect(look([finding()], [line({ finding: "F1" })]).lines[0]).toMatchObject({ quantityHundredths: 2000, source: "Replace flashing, about 20 ft", photoId: "one" });
+    expect(look([finding()], [line({ finding: "F1", source: "replace 20 ft of gutter" })]).lines[0]).toMatchObject({ quantityHundredths: null, source: "", photoId: "one" });
+    expect(look([finding({ seen: "It may leak" })], [line({ finding: "F1" })]).lines[0]).toMatchObject({ quantityHundredths: 2000, photoId: null, seen: "" });
+  });
+  it("ignores photos and findings that don't exist", () => {
+    const draft = look([finding({ photo: 2 }), finding({ photo: "1" }), null], [fromPhoto(), fromPhoto({ finding: "F9" })]);
+    expect(draft.lines).toEqual([]);
+    expect(draft.photos.every((p) => !p.seen.length && !p.assumed.length)).toBe(true);
+    expect(draft.leftOut).toHaveLength(5);
+    expect(new Set(draft.leftOut)).toEqual(new Set(["One note was about a photo that isn't here.", "Step flashing: neither your notes nor your photos show it."]));
+  });
+  it("limits how much is said", () => {
+    const draft = look(Array.from({ length: 40 }, (_, i) => finding({ ref: `F${i}`, seen: `Crack ${"x".repeat(400)}` })));
+    expect(draft.photos[0].seen).toHaveLength(12);
+    expect(draft.photos[0].assumed).toHaveLength(12);
+    expect(draft.photos[0].seen[0].length).toBeLessThanOrEqual(200);
+  });
+});
+
 it("reads numbers the way people write them", () => {
   const read = (text: string) => numbersIn(text).map((n) => [n.value, n.unit]);
   expect(read("20ft, 1,250 sq ft, 3.5 hrs and two sheets")).toEqual([[20, "linear ft"], [1250, "sq ft"], [3.5, "hour"], [2, "sheet"]]);
@@ -98,10 +153,24 @@ it("reads numbers the way people write them", () => {
 
 it("the test-mode provider drafts the demo notes and passes the same checks", async () => {
   const text = "replace flashing, about 20 ft, two damaged shingles, steep roof";
-  const { output } = await scriptedProvider.draft({ instructions: "", input: "", schema: {}, notes: text, items });
+  const { output } = await scriptedProvider.draft({ instructions: "", input: "", schema: {}, notes: text, items, photos: [] });
   const draft = checkDraft(output, text, items);
   expect(draft.lines.map((l) => [l.description, l.quantityHundredths])).toEqual([["Step flashing", 2000], ["Replace damaged shingle", 200], ["Steep roof charge", null]]);
   expect(draft.questions).toEqual(["Step flashing: is 20 exact?", "Steep roof charge: how much is it?"]);
+});
+
+it("the test-mode provider knows the sample photos, and nothing about others", async () => {
+  const list: DraftItem[] = [...items, { ref: "P6", id: "seal", name: "Reseal exposed nails and flashing", unit: "job", category: "Labor" }];
+  const text = "replace flashing, about 20 ft, two damaged shingles, steep roof";
+  const jpegs = ["flashing", "shingles", "slope"].map((name, i) => ({ id: name, number: i + 1, jpeg: new Uint8Array(readFileSync(`public/samples/${name}.jpg`)) }));
+  const all = [...jpegs, { id: "own", number: 4, jpeg: new Uint8Array([1]) }];
+  const { output } = await scriptedProvider.draft({ instructions: "", input: "", schema: {}, notes: text, items: list, photos: all });
+  const draft = checkDraft(output, text, list, all);
+  expect(draft.lines.map((l) => [l.priceItemId, l.quantityHundredths, l.photoId, !!l.source])).toEqual([
+    ["step", 2000, "flashing", true], ["patch", 200, "shingles", true], ["steep", null, "slope", true], ["seal", 100, "flashing", false],
+  ]);
+  expect(draft.photos.map((p) => [p.seen.length, p.assumed.length])).toEqual([[1, 1], [1, 1], [1, 1], [0, 0]]);
+  expect(draft.leftOut).toEqual([]);
 });
 
 describe("Claude", () => {
@@ -110,7 +179,7 @@ describe("Claude", () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
     return { fetch, claude: claudeProvider({ client: new Anthropic({ apiKey: "test", maxRetries: 0, fetch }) }) };
   };
-  const request = { instructions: INSTRUCTIONS, input: draftInput(notes, items), schema: draftSchema, notes, items };
+  const request = { instructions: INSTRUCTIONS, input: draftInput(notes, items), schema: draftSchema, notes, items, photos: [] };
 
   it("asks for the schema, sends no prices, and works out the cost", async () => {
     const { fetch, claude } = provider(reply({}));
@@ -120,8 +189,18 @@ describe("Claude", () => {
     const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
     const sent = JSON.parse(String(init.body));
     expect(sent).toMatchObject({ model: "claude-opus-5-6", output_config: { format: { type: "json_schema" } } });
-    expect(sent.messages[0].content).toContain("P1 | Step flashing | per linear ft | Flashing");
-    expect(sent.messages[0].content).not.toMatch(/\$|cents/i);
+    const { text } = sent.messages[0].content.at(-1);
+    expect(text).toContain("P1 | Step flashing | per linear ft | Flashing");
+    expect(text).not.toMatch(/\$|cents/i);
+  });
+  it("sends each photo with its number, before the notes", async () => {
+    const { fetch, claude } = provider(reply({}));
+    await claude.draft({ ...request, photos: [{ number: 1, jpeg: new Uint8Array([1, 2, 3]) }, { number: 3, jpeg: new Uint8Array([4]) }] });
+    const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).messages[0].content).toMatchObject([
+      { type: "text", text: "Photo 1:" }, { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AQID" } },
+      { type: "text", text: "Photo 3:" }, { type: "image", source: { data: "BA==" } }, { type: "text" },
+    ]);
   });
   it.each(["max_tokens", "refusal", "schema_enforcement_failed"])("uses nothing when it stops with %s, but counts the cost", async (stop_reason) => {
     await expect(provider(reply({ stop_reason })).claude.draft(request)).rejects.toMatchObject({ costMicros: 14_000 });

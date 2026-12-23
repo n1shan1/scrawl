@@ -197,3 +197,60 @@ describe("a quote", () => {
     expect((await ana.from("price_item").update({ unit: "job" }).eq("id", item.id)).error).toBeTruthy();
   });
 });
+
+describe("photos", () => {
+  const jpeg = "\\xffd8ffd9"; // The app checks the picture. The database checks who, how many and how big.
+  const add = (db: Db, quote: string, bytes = jpeg) => db.rpc("add_photo", { p_quote: quote, p_bytes: bytes, p_width: 4, p_height: 3 }).single();
+  const fresh = async (db: Db) => (await db.rpc("create_quote").throwOnError()).data;
+
+  it("belong to one visitor, and only the functions can change them", async () => {
+    const quote = await fresh(ana);
+    const photo = (await add(ana, quote).throwOnError()).data!;
+    expect((await add(ben, quote)).error?.message).toBe("not_found");
+    expect((await ben.from("quote_photo").select("id").eq("id", photo.id).throwOnError()).data).toEqual([]);
+    expect((await ben.from("quote_photo_file").select("photo_id").eq("photo_id", photo.id).throwOnError()).data).toEqual([]);
+    await ben.rpc("delete_photo", { p_id: photo.id }).throwOnError();
+    expect((await ana.from("quote_photo_file").select("bytes").eq("photo_id", photo.id).throwOnError()).data).toEqual([{ bytes: jpeg }]);
+    expect((await ana.from("quote_photo").delete().eq("id", photo.id)).error).toBeTruthy();
+    expect((await ana.from("quote_photo").update({ number: 9 }).eq("id", photo.id)).error).toBeTruthy();
+    expect((await client("SUPABASE_PUBLISHABLE_KEY").from("quote_photo").select("id")).error).toBeTruthy(); // Not signed in.
+  });
+  it("stop at six on a quote, even when sent together, and keep their numbers", async () => {
+    const quote = await fresh(ana);
+    const results = await Promise.all(Array.from({ length: 8 }, () => add(ana, quote)));
+    expect(results.filter((r) => r.error).map((r) => r.error!.message)).toEqual(["photos_quote", "photos_quote"]);
+    const list = async () => (await ana.from("quote_photo").select("id, number").eq("quote_id", quote).order("number").throwOnError()).data;
+    const [, second] = await list();
+    await ana.rpc("delete_photo", { p_id: second.id }).throwOnError();
+    await add(ana, quote).throwOnError();
+    expect((await list()).map((p) => p.number)).toEqual([1, 3, 4, 5, 6, 7]);
+  });
+  it("can't be larger than the limit", async () => {
+    const quote = await fresh(ana);
+    expect((await add(ana, quote, `\\x${"00".repeat(1_500_001)}`)).error?.message).toBe("photo_too_big");
+  });
+  it("are saved with what they show, and only support lines on their own quote", async () => {
+    const [quote, other] = [await fresh(ben), await fresh(ben)];
+    const [mine, elsewhere] = [(await add(ben, quote).throwOnError()).data!, (await add(ben, other).throwOnError()).data!];
+    const [item] = await items(ben);
+    const photoLine = (photoId: string) => line(item.id, 100, { photoId, seen: "Rust" });
+    await save(ben, quote, 1, input([photoLine(mine.id), photoLine(elsewhere.id)], { photos: [{ id: mine.id, seen: ["Rust"], assumed: ["Damp"] }, { id: elsewhere.id, seen: ["Changed"], assumed: [] }] })).throwOnError();
+    expect((await read(ben, quote)).quote_line.map((l) => [l.photo_id, l.seen])).toEqual([[mine.id, "Rust"], [null, ""]]);
+    const notes = (await ben.from("quote_photo").select("id, seen, assumed").in("id", [mine.id, elsewhere.id]).throwOnError()).data;
+    expect(notes).toEqual(expect.arrayContaining([{ id: mine.id, seen: ["Rust"], assumed: ["Damp"] }, { id: elsewhere.id, seen: [], assumed: [] }]));
+
+    // Approving locks the photos too.
+    await ben.rpc("approve_quote", { p_id: quote, p_version: 2, p_total: (await read(ben, quote)).total_cents }).throwOnError();
+    expect((await add(ben, quote)).error?.message).toBe("locked");
+    expect((await ben.rpc("delete_photo", { p_id: mine.id })).error?.message).toBe("locked");
+    await ben.rpc("reopen_quote", { p_id: quote }).throwOnError();
+    await ben.rpc("delete_photo", { p_id: mine.id }).throwOnError();
+    expect((await read(ben, quote)).quote_line.map((l) => l.photo_id)).toEqual([null, null]);
+  });
+  it("go when the quote goes", async () => {
+    const quote = await fresh(ana);
+    const { id } = (await add(ana, quote).throwOnError()).data!;
+    await ana.rpc("delete_quote", { p_id: quote }).throwOnError();
+    expect((await ana.from("quote_photo").select("id").eq("id", id).throwOnError()).data).toEqual([]);
+  });
+});

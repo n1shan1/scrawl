@@ -13,7 +13,7 @@ const archivo = localFont({
 });
 
 export const metadata: Metadata = {
-  title: { default: "Quote assistant", template: "%s | Quote assistant" },
+  title: { default: "Scrawl: rough job notes into a priced quote", template: "%s | Scrawl" },
   description: "Turn rough notes into a roofing quote priced from your own price list. Check it, approve it and download a PDF.",
 };
 export const viewport: Viewport = { themeColor: "#26343a" };

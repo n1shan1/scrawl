@@ -50,8 +50,8 @@ describe("approval checks", () => {
     expect(blockers({ ...ready, lines: [] }, "2026-12-23")).toEqual(["Add at least one line"]);
   });
   it("refuses a custom line with no description", () => {
-    const quote = { customerName: "", phone: "", email: "", address: "", service: "", scope: "", assumptions: "", validUntil: "2026-12-23", taxBp: 0, notes: "", questions: [] };
-    const custom = { priceItemId: null, description: " ", note: "", unit: "each", quantityHundredths: null, source: "", reason: "" };
+    const quote = { customerName: "", phone: "", email: "", address: "", service: "", scope: "", assumptions: "", validUntil: "2026-12-23", taxBp: 0, notes: "", questions: [], photos: [] };
+    const custom = { priceItemId: null, description: " ", note: "", unit: "each", quantityHundredths: null, source: "", reason: "", photoId: null, seen: "" };
     expect(quoteInput.safeParse({ ...quote, lines: [custom] }).success).toBe(false);
     expect(quoteInput.safeParse({ ...quote, lines: [{ ...custom, description: "Skylight kit" }] }).success).toBe(true);
   });

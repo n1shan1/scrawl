@@ -174,6 +174,103 @@ test("drafts a quote from notes, then holds it until every gap is dealt with", a
   await expect(page.getByText("From your notes")).toHaveCount(0);
 });
 
+test("drafts from photos, and keeps what is seen apart from what is assumed", async ({ demo: page, browser }) => {
+  await page.getByRole("link", { name: /Ellen Voss/ }).click();
+  await page.getByRole("button", { name: "Use 3 sample photos" }).click();
+  await expect(page.getByRole("button", { name: /^Remove photo/ })).toHaveCount(3);
+  await page.getByRole("button", { name: "Draft from notes and photos" }).click();
+  await expect(page.getByText("4 lines drafted. Check each one, then save.")).toBeVisible();
+
+  const photo = page.getByRole("region", { name: "Photos" }).getByRole("listitem").filter({ has: page.getByText("Photo 1", { exact: true }) });
+  await expect(photo.locator("div", { has: page.getByRole("heading", { name: "Seen" }) }).last()).toHaveText(/^SeenRust along the metal/);
+  await expect(photo.locator("div", { has: page.getByRole("heading", { name: "Assumed, check on site" }) }).last()).toHaveText(/^Assumed, check on siteWater may be getting in/);
+
+  // The notes give the length. The photo only shows that the work is needed.
+  await expect(page.getByLabel("Quantity of Step flashing")).toHaveValue("20");
+  await expect(page.getByText("From your notes: “replace flashing, about 20 ft”")).toBeVisible();
+  const sheet = page.locator(".sheet");
+  await expect(sheet.getByText(/Seen in photo 1: Rust along/)).toHaveCount(2);
+  await expect(sheet.getByText(/Water may be/)).toHaveCount(0);
+  await expect(page.getByLabel("Quantity of Steep roof charge")).toHaveValue("");
+
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.")).toBeVisible();
+  await page.reload();
+  await expect(sheet.getByText(/Seen in photo 1: Rust along/)).toHaveCount(2);
+  await expect(photo).toContainText("Water may be getting in");
+
+  // Opens in full, with the keyboard.
+  await page.getByRole("button", { name: /^Photo 1: Rust/ }).press("Enter");
+  const large = page.getByRole("dialog", { name: "Photo 1" });
+  await expect(large.getByRole("button", { name: "Close" })).toBeFocused();
+  await expect.poll(() => large.getByRole("img").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1200);
+  await page.keyboard.press("Escape");
+  await expect(large).toBeHidden();
+
+  // Nobody else can open it.
+  const url = await page.getByRole("img", { name: /^Photo 1/ }).first().getAttribute("src");
+  expect((await page.request.get(url!)).headers()["cache-control"]).toBe("private, no-store");
+  const stranger = await (await browser.newContext()).newPage();
+  await stranger.goto("/");
+  await stranger.getByRole("button", { name: "Try the demo" }).first().click();
+  await expect(stranger.getByRole("heading", { name: "Quotes", exact: true })).toBeVisible();
+  expect((await stranger.request.get(url!)).status()).toBe(404);
+  expect((await stranger.request.post(url!.replace(/\/[^/]+$/, ""), { headers: { "content-type": "image/jpeg" }, data: await readFile("public/samples/slope.jpg") })).status()).toBe(409);
+  const cookies = (await stranger.context().cookies()).filter((c) => c.name.includes("auth-token")).sort((a, b) => a.name.localeCompare(b.name));
+  await admin.auth.admin.deleteUser(JSON.parse(Buffer.from(cookies.map((c) => c.value).join("").replace("base64-", ""), "base64url").toString()).user.id);
+
+  // Removing a photo takes its words off the lines, and the approved quote keeps the rest.
+  await page.getByRole("button", { name: "Remove photo 3" }).click();
+  await expect(page.getByRole("button", { name: /^Remove photo/ })).toHaveCount(2);
+  await expect(page.locator("input[type=file]")).toBeFocused();
+  await expect(sheet.getByText(/Seen in photo 3/)).toHaveCount(0);
+  await page.getByLabel("Quantity of Steep roof charge").fill("1");
+  const done = page.getByRole("button", { name: /^Done:/ });
+  while (await done.count()) await done.first().click();
+  await page.getByRole("button", { name: "Approve quote" }).click();
+  await page.getByRole("dialog", { name: /Approve quote/ }).getByRole("button", { name: "Approve quote" }).click();
+  await expect(page.getByRole("link", { name: "Download PDF" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Photos" }).getByText(/^Photo \d$/)).toHaveCount(2);
+  await expect(page.getByRole("button", { name: /^Remove photo/ })).toHaveCount(0);
+  const { text } = await extractText(new Uint8Array(await (await page.request.get(`${page.url()}/pdf`)).body()), { mergePages: true });
+  expect(text).not.toContain("Rust along");
+});
+
+test("shrinks photos before upload, and explains the ones it can't take", async ({ demo: page }) => {
+  await page.getByRole("button", { name: "New quote" }).click();
+  await expect(page.getByRole("button", { name: "Draft from notes" })).toBeDisabled();
+  const big = Buffer.from((await page.evaluate(() => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 4000, height: 1000 });
+    canvas.getContext("2d")!.fillRect(0, 0, 2000, 1000);
+    return canvas.toDataURL("image/png");
+  })).split(",")[1], "base64");
+  const png = (name: string) => ({ name, mimeType: "image/png", buffer: big });
+  const input = page.locator("input[type=file]");
+  await input.setInputFiles([png("wide.png"), { name: "notes.heic", mimeType: "image/heic", buffer: Buffer.from("not a photo") }, png("again.png")]);
+  await expect(page.getByRole("button", { name: /^Remove photo/ })).toHaveCount(2);
+  await expect(page.getByRole("region", { name: "Photos" }).getByRole("alert")).toHaveText("notes.heic: This browser can't open that file. Use a JPEG or PNG photo.");
+  const shown = page.getByRole("img", { name: "Photo 1" }).first();
+  await expect.poll(() => shown.evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight])).toEqual([1600, 400]);
+
+  await input.setInputFiles(Array.from({ length: 6 }, (_, i) => png(`${i}.png`)));
+  await expect(page.getByText("Only 6 photos fit on a quote, so 2 weren't added.")).toBeVisible();
+  await expect(page.getByText("This quote has 6 photos, the most it can hold.")).toBeVisible();
+  await page.getByRole("button", { name: "Remove photo 6" }).click();
+  await expect(input).toBeFocused();
+
+  // Test mode can't look at these, so with no notes there is nothing to draft.
+  await page.getByRole("button", { name: "Draft from notes and photos" }).click();
+  await expect(page.getByText("Nothing here could be turned into a line.")).toBeVisible();
+
+  // The address refuses anything that isn't a small, whole JPEG.
+  const url = `${page.url()}/photos`;
+  const send = async (data: Buffer, type = "image/jpeg") => (await page.request.post(url, { headers: { "content-type": type }, data })).status();
+  expect(await send(big, "image/png")).toBe(415);
+  expect(await send(big)).toBe(422);
+  expect(await send(Buffer.alloc(1_500_001))).toBe(413);
+  expect((await page.request.get(`${url}/not-an-id`)).status()).toBe(404);
+});
+
 test("drafting again keeps lines added by hand, and stops at the limit", async ({ demo: page }) => {
   await page.getByRole("link", { name: /Ellen Voss/ }).click();
   await add(page, "drip edge", "12");
@@ -221,8 +318,10 @@ for (const width of [360, 768, 1440]) {
     await page.getByRole("button", { name: "Close" }).click();
     await page.goto("/quotes");
     await page.getByRole("link", { name: /Ellen Voss/ }).click();
-    await page.getByRole("button", { name: "Draft from notes" }).click();
-    await expect(page.getByText("3 lines drafted.")).toBeVisible();
+    await page.getByRole("button", { name: "Use 3 sample photos" }).click();
+    await expect(page.getByRole("button", { name: /^Remove photo/ })).toHaveCount(3);
+    await page.getByRole("button", { name: "Draft from notes and photos" }).click();
+    await expect(page.getByText("4 lines drafted.")).toBeVisible();
     await shot("draft");
     page.once("dialog", (d) => d.accept());
     await page.getByRole("link", { name: "Price list" }).click();

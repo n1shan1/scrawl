@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Confirm } from "@/components/confirm";
+import { PhotoStrip } from "@/components/photos";
 import { QuoteEditor } from "@/components/quote-editor";
 import { QuoteSheet } from "@/components/quote-sheet";
 import { reopenQuote } from "@/lib/actions";
@@ -40,6 +41,7 @@ function Approved({ quote }: { quote: Quote }) {
             text="It becomes a draft again and picks up today's prices from your price list. You'll need to approve it again."
             action={reopenQuote.bind(null, quote.id)} />
         </div>
+        <PhotoStrip quoteId={quote.id} photos={quote.photos} />
         <section>
           <h2 className="font-semibold text-white">History</h2>
           <ol className="mt-1 space-y-1 text-sm">

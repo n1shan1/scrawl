@@ -16,20 +16,20 @@ export function NotesToQuote() {
   const total = LINES.reduce((sum, l) => sum + l.cents, steep ?? 0);
   return (
     <div>
-      <figure className="rounded-t-md bg-desk-light px-5 pt-4 pb-5 sm:px-8">
+      <figure className="drop-note rounded-t-md bg-desk-light px-5 pt-4 pb-5 sm:px-8">
         <figcaption className="text-sm">Your notes</figcaption>
         <p className="mt-1 text-xl leading-snug text-white">replace flashing, about 20 ft, two damaged shingles, steep roof</p>
       </figure>
-      <div className="sheet rounded-t-none px-5 py-5 sm:px-8 sm:py-7">
+      <div className="fold sheet rounded-t-none px-5 py-5 sm:px-8 sm:py-7">
         <h2 className="text-lg font-bold">Your draft</h2>
         <ul className="mt-2">
           {LINES.map((l, i) => (
-            <li key={l.item} style={{ animationDelay: `${400 + i * 350}ms` }} className="written grid grid-cols-[1fr_auto] gap-x-6 border-b border-rule py-3">
+            <li key={l.item} style={{ animationDelay: `${1000 + i * 300}ms` }} className="written grid grid-cols-[1fr_auto] gap-x-6 border-b border-rule py-3">
               <span className="font-semibold">{l.item}</span><span className="text-right">{formatCents(l.cents)}</span>
               <span className="text-sm text-muted">From “{l.from}”</span><span className="text-right text-sm text-muted">{l.quantity}</span>
             </li>
           ))}
-          <li style={{ animationDelay: "1100ms" }} className="written border-b border-rule py-3">
+          <li style={{ animationDelay: "1600ms" }} className="written border-b border-rule py-3">
             <div className="grid grid-cols-[1fr_auto] gap-x-6">
               <span className="font-semibold">Steep roof charge</span>
               <span className="text-right">{steep === null ? <span className="gap-mark">Needs a quantity</span> : formatCents(steep)}</span>

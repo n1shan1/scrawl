@@ -6,13 +6,14 @@ import { flushSync } from "react-dom";
 import { addPriceItem, approveQuote, deleteQuote, draftFromNotes, saveQuote } from "@/lib/actions";
 import { formatCents, formatHundredths, lineTotal, parseHundredths, parsePrice, parseQuantity, quoteTotals, MAX_TAX_BP } from "@/lib/money";
 import { blockers, MAX_LINES, MAX_NOTES, quoteInput, unitFor, UNITS, type PriceItem, type QuoteInput } from "@/lib/quote";
-import type { Quote } from "@/lib/store";
+import type { Photo, Quote } from "@/lib/store";
 import { Confirm } from "./confirm";
+import { Photos } from "./photos";
 import { Totals } from "./quote-sheet";
 
 type Unit = PriceItem["unit"];
-interface Line { key: string; priceItemId: string | null; description: string; note: string; unit: Unit; quantity: string; source: string; reason: string }
-type Fields = Omit<QuoteInput, "lines" | "taxBp" | "questions"> & { tax: string };
+interface Line { key: string; priceItemId: string | null; description: string; note: string; unit: Unit; quantity: string; source: string; reason: string; photoId: string | null; seen: string }
+type Fields = Omit<QuoteInput, "lines" | "taxBp" | "questions" | "photos"> & { tax: string };
 
 const FIELDS = ["customerName", "phone", "email", "address", "service", "scope", "assumptions", "validUntil", "notes"] as const;
 
@@ -23,15 +24,17 @@ export function QuoteEditor({ quote, priceList, today, testMode }: { quote: Quot
     tax: quote.taxBp ? formatHundredths(quote.taxBp) : "",
   }));
   const [lines, setLines] = useState<Line[]>(() => quote.lines.map((l) => ({
-    key: l.id, priceItemId: l.priceItemId, description: l.description, note: l.note, unit: l.unit, source: l.source, reason: l.reason,
+    key: l.id, priceItemId: l.priceItemId, description: l.description, note: l.note, unit: l.unit, source: l.source, reason: l.reason, photoId: l.photoId, seen: l.seen,
     quantity: l.quantityHundredths === null ? "" : formatHundredths(l.quantityHundredths),
   })));
   const [questions, setQuestions] = useState(quote.questions);
+  const [photos, setPhotos] = useState<Photo[]>(quote.photos);
+  const [uploading, setUploading] = useState(false);
   const [leftOut, setLeftOut] = useState<string[]>([]);
   const [drafting, setDrafting] = useState(false);
   const [items, setItems] = useState(priceList);
   const [version, setVersion] = useState(quote.version);
-  const current = JSON.stringify([fields, lines, questions]);
+  const current = JSON.stringify([fields, lines, questions, photos.map((p) => p.seen.length + p.assumed.length ? [p.id, p.seen, p.assumed] : null).filter(Boolean)]);
   const [saved, setSaved] = useState(current);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
@@ -81,7 +84,7 @@ export function QuoteEditor({ quote, priceList, today, testMode }: { quote: Quot
   function addLine(item?: PriceItem) {
     const key = crypto.randomUUID();
     // Drawn at once, so focus is in place before the next key press.
-    flushSync(() => setLines((all) => [...all, { key, priceItemId: item?.id ?? null, description: item?.name ?? "", note: "", unit: item?.unit ?? "each", quantity: "", source: "", reason: "" }]));
+    flushSync(() => setLines((all) => [...all, { key, priceItemId: item?.id ?? null, description: item?.name ?? "", note: "", unit: item?.unit ?? "each", quantity: "", source: "", reason: "", photoId: null, seen: "" }]));
     picker.current?.close();
     focusOn(`${item ? "quantity" : "description"}-${key}`);
   }
@@ -90,7 +93,9 @@ export function QuoteEditor({ quote, priceList, today, testMode }: { quote: Quot
     focusOn("add-line");
   }
 
-  const fromNotes = lines.filter((l) => l.source).length;
+  const drafted = (l: Line) => !!(l.source || l.photoId);
+  const draftedCount = lines.filter(drafted).length;
+  const photoNumber = (id: string | null) => photos.find((p) => p.id === id)?.number;
 
   /** Replaces lines and questions from an earlier draft. Lines added by hand stay, and so does any wording already written. */
   async function draft() {
@@ -103,17 +108,18 @@ export function QuoteEditor({ quote, priceList, today, testMode }: { quote: Quot
       if (!result.ok) return setMessage({ text: result.error, bad: true });
       const found = result.draft;
       setLines((all) => [
-        ...all.filter((l) => !l.source),
+        ...all.filter((l) => !drafted(l)),
         ...found.lines.map((l) => ({
-          key: crypto.randomUUID(), priceItemId: l.priceItemId, description: l.description, note: "", unit: l.unit, source: l.source, reason: l.reason,
+          key: crypto.randomUUID(), priceItemId: l.priceItemId, description: l.description, note: "", unit: l.unit, source: l.source, reason: l.reason, photoId: l.photoId, seen: l.seen,
           quantity: l.quantityHundredths === null ? "" : formatHundredths(l.quantityHundredths),
         })),
       ].slice(0, MAX_LINES));
       setQuestions(found.questions);
+      setPhotos((all) => all.map((p) => ({ ...p, seen: [], assumed: [], ...found.photos.find((f) => f.id === p.id) })));
       setFields((f) => ({ ...f, scope: f.scope.trim() ? f.scope : found.scope, assumptions: f.assumptions.trim() ? f.assumptions : found.assumptions }));
       setLeftOut(found.leftOut);
       const n = found.lines.length;
-      setMessage(n ? { text: `${n} ${n === 1 ? "line" : "lines"} drafted. Check each one, then save.` } : { text: "Nothing in your notes could be turned into a line. Add more detail, or add lines yourself.", bad: true });
+      setMessage(n ? { text: `${n} ${n === 1 ? "line" : "lines"} drafted. Check each one, then save.` } : { text: "Nothing here could be turned into a line. Add more detail to your notes, or add lines yourself.", bad: true });
     } catch {
       setMessage({ text: "The draft didn't work. Check your connection and try again.", bad: true });
     } finally {
@@ -122,8 +128,8 @@ export function QuoteEditor({ quote, priceList, today, testMode }: { quote: Quot
   }
 
   const toInput = (): QuoteInput => ({
-    ...fields, questions, taxBp: taxBp ?? 0,
-    lines: priced.map(({ priceItemId, description, note, unit, quantityHundredths, source, reason }) => ({ priceItemId, description, note, unit, quantityHundredths, source, reason })),
+    ...fields, questions, photos: photos.map(({ id, seen, assumed }) => ({ id, seen, assumed })), taxBp: taxBp ?? 0,
+    lines: priced.map(({ priceItemId, description, note, unit, quantityHundredths, source, reason, photoId, seen }) => ({ priceItemId, description, note, unit, quantityHundredths, source, reason, photoId, seen })),
   });
 
   /** Returns the saved version, or null if something needs fixing first. */
@@ -205,11 +211,13 @@ export function QuoteEditor({ quote, priceList, today, testMode }: { quote: Quot
             placeholder="Such as: replace gutter, 40 ft, one downspout" className="field" />
         </label>
         <p className="mt-1 text-sm">
-          {testMode ? "Test mode: simple word matching writes the draft, not AI." : "Your notes and item names are sent to Claude, an AI. Prices and customer details aren't."}
+          {testMode ? "Test mode: simple word matching writes the draft, not AI." : "Your notes, photos and item names are sent to Claude, an AI. Prices and customer details aren't."}
         </p>
-        <button type="button" className="button primary mt-3 w-full" disabled={drafting || busy || fields.notes.trim().length < 5}
-          onClick={() => (fromNotes ? redraft.current?.showModal() : draft())}>
-          {drafting ? "Drafting…" : fromNotes ? "Draft again" : "Draft from notes"}
+        <Photos quoteId={quote.id} photos={photos} onChange={setPhotos} onBusy={setUploading} disabled={drafting || busy} testMode={testMode}
+          onRemoved={(id) => setLines((all) => all.map((l) => (l.photoId === id ? { ...l, photoId: null, seen: "" } : l)))} />
+        <button type="button" className="button primary mt-5 w-full" disabled={drafting || busy || uploading || (fields.notes.trim().length < 5 && !photos.length)}
+          onClick={() => (draftedCount ? redraft.current?.showModal() : draft())}>
+          {drafting ? "Drafting…" : draftedCount ? "Draft again" : photos.length ? "Draft from notes and photos" : "Draft from notes"}
         </button>
         {questions.length > 0 && (
           <div className="mt-6">
@@ -268,9 +276,11 @@ export function QuoteEditor({ quote, priceList, today, testMode }: { quote: Quot
                     </label>
                   )}
                   {l.item && <p className="text-sm text-muted">{formatCents(l.item.unitPriceCents)} per {l.unit === "each" ? "item" : l.unit}{!l.item.active && ", removed from your price list"}</p>}
-                  {l.source && (
+                  {drafted(l) && (
                     <p className="mt-1 border-l-2 border-field pl-2 text-sm break-words text-muted">
-                      From your notes: &ldquo;{l.source}&rdquo;{l.reason && <span className="block">{l.reason}</span>}
+                      {l.source && <span className="block">From your notes: &ldquo;{l.source}&rdquo;</span>}
+                      {l.photoId && <span className="block">Seen in photo {photoNumber(l.photoId)}: {l.seen}</span>}
+                      {l.reason && <span className="block">{l.reason}</span>}
                     </p>
                   )}
                   <input aria-label={`Note for ${name}`} placeholder="Add a note, such as where it goes" value={l.note} maxLength={200} onChange={(e) => change(l.key, { note: e.target.value })}
@@ -349,7 +359,7 @@ export function QuoteEditor({ quote, priceList, today, testMode }: { quote: Quot
 
       <dialog ref={redraft} aria-label="Draft again?" className="w-[min(28rem,calc(100vw-2rem))] p-6">
         <h2 className="text-xl font-bold">Draft again?</h2>
-        <p className="mt-2">This replaces {fromNotes === 1 ? "the line" : `the ${fromNotes} lines`} drafted from your notes, including your edits to {fromNotes === 1 ? "it" : "them"}. Lines you added yourself stay.</p>
+        <p className="mt-2">This replaces {draftedCount === 1 ? "the line" : `the ${draftedCount} lines`} drafted earlier, including your edits to {draftedCount === 1 ? "it" : "them"}. Lines you added yourself stay.</p>
         <div className="mt-6 flex flex-wrap justify-end gap-3">
           <button type="button" className="button on-sheet" onClick={() => redraft.current?.close()}>Keep these lines</button>
           <button type="button" className="button primary" onClick={draft}>Draft again</button>

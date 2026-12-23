@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_PHOTOS } from "./photo-limits";
 import { formatHundredths, MAX_PRICE, MAX_QUANTITY, MAX_TAX_BP } from "./money";
 
 export const UNITS = ["each", "linear ft", "sq ft", "square", "sheet", "hour", "day", "job"] as const;
@@ -35,6 +36,9 @@ export const lineInput = z.object({
   /** The words in the notes this line came from, and why. Empty for lines added by hand. */
   source: text(300),
   reason: text(200),
+  /** The photo that supports this line, and what it shows. */
+  photoId: z.uuid().nullable(),
+  seen: text(200),
 }).refine((line) => line.priceItemId || line.description, { path: ["description"], error: "Describe this line, or remove it." });
 
 export const quoteInput = z.object({
@@ -48,6 +52,7 @@ export const quoteInput = z.object({
   validUntil: z.iso.date("Choose a date."),
   notes: text(MAX_NOTES),
   questions: z.array(text(300).min(1)).max(MAX_QUESTIONS),
+  photos: z.array(z.object({ id: z.uuid(), seen: z.array(text(200).min(1)).max(12), assumed: z.array(text(200).min(1)).max(12) })).max(MAX_PHOTOS),
   taxBp: z.number().int().min(0).max(MAX_TAX_BP),
   lines: z.array(lineInput).max(MAX_LINES, `A quote can have ${MAX_LINES} lines at most.`),
 });

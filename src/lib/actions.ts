@@ -14,7 +14,7 @@ import { getProvider, providerName } from "./model";
 import { ModelError } from "./model/types";
 import { MAX_NOTES, priceItemInput, quoteInput, type PriceItem, type PriceItemInput, type QuoteInput } from "./quote";
 import { requireVisitor, session } from "./session";
-import { getQuote, priceList } from "./store";
+import { getQuote, photoFiles, priceList } from "./store";
 import { clientAddress } from "./visitor";
 
 const MESSAGES: Record<string, string> = {
@@ -84,22 +84,24 @@ const REFUSED: Record<string, string> = {
   day: "Drafting has reached today's limit for all visitors. You can still add lines yourself.",
   month: "Drafting has reached this month's budget. You can still add lines yourself.",
 };
-/** More than one request can cost: 8,000 tokens out and a full price list in, at the usual model's price. */
+/** More than one request can cost: 8,000 tokens out and a full price list in, at the usual model's price. The largest photo is 3,364 tokens. */
 const RESERVE_MICROS = 250_000;
+const RESERVE_PER_PHOTO = 14_000;
 
-/** Drafts lines from notes. It saves nothing: the owner checks the draft in the editor first. */
+/** Drafts lines from notes and photos. It saves nothing: the owner checks the draft in the editor first. */
 export async function draftFromNotes(id: string, notes: string): Promise<Failed | { ok: true; draft: Draft }> {
-  const text = z.string().trim().min(5, "Write a few words about the job first.").max(MAX_NOTES, `Use ${MAX_NOTES} characters or fewer.`).safeParse(notes);
+  const text = z.string().trim().max(MAX_NOTES, `Use ${MAX_NOTES} characters or fewer.`).safeParse(notes);
   if (!text.success) return invalid(text.error);
   const db = await requireVisitor();
-  const [{ data: visitor }, quote, list] = await Promise.all([db.auth.getUser(), getQuote(id), priceList()]);
+  const [{ data: visitor }, quote, list, photos] = await Promise.all([db.auth.getUser(), getQuote(id), priceList(), photoFiles(id)]);
   if (quote.approved || !visitor.user) return { ok: false, error: MESSAGES.locked };
-  // Prices and customer details stay here. The model sees item names, units and the notes.
+  if (text.data.length < 5 && !photos.length) return { ok: false, error: "Write a few words about the job, or add a photo, first." };
+  // Prices and customer details stay here. The model sees item names, units, the notes and the photos.
   const items = list.filter((i) => i.active).map((i, n) => ({ ref: `P${n + 1}`, id: i.id, name: i.name, unit: i.unit, category: i.category }));
 
   const free = providerName() === "scripted";
   const { data: use, error } = await admin().rpc("begin_ai_use", {
-    p_owner: visitor.user.id, p_reserve: free ? 0 : RESERVE_MICROS, p_owner_limit: limit("DRAFTS_PER_DEMO", 10),
+    p_owner: visitor.user.id, p_reserve: free ? 0 : RESERVE_MICROS + photos.length * RESERVE_PER_PHOTO, p_owner_limit: limit("DRAFTS_PER_DEMO", 10),
     p_day_limit: limit("DRAFTS_PER_DAY", 200), p_month_cap: limit("AI_MONTHLY_CAP_USD", 10) * 1_000_000,
   }).single();
   if (error) return failed(error);
@@ -107,9 +109,9 @@ export async function draftFromNotes(id: string, notes: string): Promise<Failed 
 
   let cost: number | null = null; // Unknown means the full amount set aside is kept.
   try {
-    const response = await getProvider().draft({ instructions: INSTRUCTIONS, input: draftInput(text.data, items), schema: draftSchema, notes: text.data, items });
+    const response = await getProvider().draft({ instructions: INSTRUCTIONS, input: draftInput(text.data, items), schema: draftSchema, notes: text.data, items, photos });
     cost = response.costMicros;
-    return { ok: true, draft: checkDraft(response.output, text.data, items) };
+    return { ok: true, draft: checkDraft(response.output, text.data, items, photos) };
   } catch (problem) {
     if (problem instanceof ModelError) cost = problem.costMicros;
     else if (!(problem instanceof BadDraft)) throw problem;
@@ -118,6 +120,12 @@ export async function draftFromNotes(id: string, notes: string): Promise<Failed 
   } finally {
     if (cost !== null) await admin().rpc("finish_ai_use", { p_id: use.id, p_cost: cost });
   }
+}
+
+export async function deletePhoto(id: string): Promise<Failed | { ok: true }> {
+  const db = await requireVisitor();
+  const { error } = await db.rpc("delete_photo", { p_id: id });
+  return error ? failed(error) : { ok: true };
 }
 
 export async function approveQuote(id: string, version: number, totalCents: number): Promise<Failed | { ok: true }> {

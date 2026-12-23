@@ -141,17 +141,23 @@ isOneToOne: true
                   ]
                 },"quote_line": {
                   Row: {
-                    "description": string,"id": string,"note": string,"owner_id": string,"position": number,"price_item_id": string | null,"quantity": number | null,"quote_id": string,"reason": string,"source": string,"total_cents": number | null,"unit": string,"unit_price_cents": number | null
+                    "description": string,"id": string,"note": string,"owner_id": string,"photo_id": string | null,"position": number,"price_item_id": string | null,"quantity": number | null,"quote_id": string,"reason": string,"seen": string,"source": string,"total_cents": number | null,"unit": string,"unit_price_cents": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "description": string,"id"?: string,"note"?: string,"owner_id": string,"position": number,"price_item_id"?: string | null,"quantity"?: number | null,"quote_id": string,"reason"?: string,"source"?: string,"total_cents"?: never,"unit": string,"unit_price_cents"?: number | null
+                    "description": string,"id"?: string,"note"?: string,"owner_id": string,"photo_id"?: string | null,"position": number,"price_item_id"?: string | null,"quantity"?: number | null,"quote_id": string,"reason"?: string,"seen"?: string,"source"?: string,"total_cents"?: never,"unit": string,"unit_price_cents"?: number | null
                   }
                   Update: {
-                    "description"?: string,"id"?: string,"note"?: string,"owner_id"?: string,"position"?: number,"price_item_id"?: string | null,"quantity"?: number | null,"quote_id"?: string,"reason"?: string,"source"?: string,"total_cents"?: never,"unit"?: string,"unit_price_cents"?: number | null
+                    "description"?: string,"id"?: string,"note"?: string,"owner_id"?: string,"photo_id"?: string | null,"position"?: number,"price_item_id"?: string | null,"quantity"?: number | null,"quote_id"?: string,"reason"?: string,"seen"?: string,"source"?: string,"total_cents"?: never,"unit"?: string,"unit_price_cents"?: number | null
                   }
                   Relationships: [
                     {
+      foreignKeyName: "quote_line_photo_id_fkey"
+      columns: ["photo_id"]
+isOneToOne: false
+      referencedRelation: "quote_photo"
+      referencedColumns: ["id"]
+    },{
       foreignKeyName: "quote_line_price_item_id_fkey"
       columns: ["price_item_id"]
 isOneToOne: false
@@ -165,6 +171,46 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"quote_photo": {
+                  Row: {
+                    "assumed": (string)[],"created_at": string,"height": number,"id": string,"number": number,"owner_id": string,"quote_id": string,"seen": (string)[],"size": number,"width": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "assumed"?: (string)[],"created_at"?: string,"height": number,"id"?: string,"number": number,"owner_id": string,"quote_id": string,"seen"?: (string)[],"size": number,"width": number
+                  }
+                  Update: {
+                    "assumed"?: (string)[],"created_at"?: string,"height"?: number,"id"?: string,"number"?: number,"owner_id"?: string,"quote_id"?: string,"seen"?: (string)[],"size"?: number,"width"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "quote_photo_quote_id_fkey"
+      columns: ["quote_id"]
+isOneToOne: false
+      referencedRelation: "quote"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"quote_photo_file": {
+                  Row: {
+                    "bytes": string,"photo_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "bytes": string,"photo_id": string
+                  }
+                  Update: {
+                    "bytes"?: string,"photo_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "quote_photo_file_photo_id_fkey"
+      columns: ["photo_id"]
+isOneToOne: true
+      referencedRelation: "quote_photo"
+      referencedColumns: ["id"]
+    }
+                  ]
                 }
           }
           Views: {
@@ -173,6 +219,11 @@ isOneToOne: false
           Functions: {
             "add_demo_quotes":
 { Args: Record<PropertyKey, never>; Returns: undefined
+                           },
+"add_photo":
+{ Args: { "p_bytes": string,"p_height": number,"p_quote": string,"p_width": number }; Returns: {
+              "id": string,"number": number
+            }[]
                            },
 "allow_demo_start":
 { Args: { "p_client": string,"p_limit": number }; Returns: boolean
@@ -193,6 +244,9 @@ isOneToOne: false
                            },
 "create_quote":
 { Args: Record<PropertyKey, never>; Returns: string
+                           },
+"delete_photo":
+{ Args: { "p_id": string }; Returns: undefined
                            },
 "delete_quote":
 { Args: { "p_id": string }; Returns: undefined

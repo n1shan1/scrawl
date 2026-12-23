@@ -5,12 +5,12 @@ import type { Quote } from "@/lib/store";
 
 const line = (n: number) => ({
   id: String(n), priceItemId: String(n), description: `Item number ${n}`, note: n % 2 ? "" : `Note ${n}`, unit: "linear ft" as const,
-  quantityHundredths: 350, unitPriceCents: 1850, totalCents: 6475, source: "private source", reason: "private reason",
+  quantityHundredths: 350, unitPriceCents: 1850, totalCents: 6475, source: "private source", reason: "private reason", photoId: null, seen: "private photo note",
 });
 const quote: Quote = {
   id: "q", number: 1015, approved: true, version: 2, approvedAt: "2026-12-24T02:00:00Z", createdAt: "2026-12-23T15:00:00Z",
   customerName: "Zoë Łukasz", phone: "+1 614-555-0192", email: "zoe@example.com", address: "74 Ridgecrest Dr", service: "Flashing repair",
-  scope: "Replace the flashing.", assumptions: "The siding can be lifted.", validUntil: "2027-01-22", taxBp: 750, notes: "private notes", questions: [],
+  scope: "Replace the flashing.", assumptions: "The siding can be lifted.", validUntil: "2027-01-22", taxBp: 750, notes: "private notes", questions: [], photos: [],
   subtotalCents: 6475, taxCents: 486, totalCents: 6961, lines: [line(1)], activity: [],
 };
 const pages = async (q: Quote) => (await extractText(new Uint8Array(await quotePdf(q)))).text.map((t) => t.replace(/\s+/g, " "));
