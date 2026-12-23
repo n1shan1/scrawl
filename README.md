@@ -40,7 +40,7 @@ npm run test:e2e    # Builds the app, then runs the browser tests.
 
 ## Put it on Vercel
 
-It hasn't been deployed yet. The production build was tested on a laptop with the settings Vercel uses.
+The demo is live at https://scrawl.nishantdev.online, in test mode: it drafts by matching words, without AI. To put up your own copy:
 
 1. **Create a Supabase project** and add the tables. Read the list of changes before you accept:
 
